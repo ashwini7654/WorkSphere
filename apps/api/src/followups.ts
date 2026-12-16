@@ -1,10 +1,11 @@
+import type { Query } from "./database.js";
 import { Router } from "express";
 import { z } from "zod";
 import { Fault } from "./validation.js";
 import { search } from "./search.js";
 import type { Repository } from "./repository.js";
 
-const plan = z.strictObject({
+export const plan = z.strictObject({
   projectId: z.uuid(),
   text: z.string().trim().min(1).max(128),
   requestId: z.uuid(),
@@ -40,16 +41,7 @@ export function followups(repo: Repository) {
   });
   router.post("/", async (req, res) => {
     const { tenant, user } = res.locals;
-    const { projectId, text, requestId } = plan.parse(req.body);
-    const { rows } = await db.query(
-      `INSERT INTO followups(tenant,actor,project,query,request_id,state)
- SELECT tenant,$2,id,$4,$5,'planned' FROM projects WHERE tenant=$1 AND id=$3
- ON CONFLICT(tenant,actor,request_id) DO UPDATE SET request_id=excluded.request_id
- WHERE followups.project=excluded.project AND followups.query=excluded.query RETURNING id,state`,
-      [tenant, user, projectId, text, requestId],
-    );
-    if (!rows.length) throw new Fault(409, "Project or request unavailable");
-    res.json({ data: rows[0] });
+    res.json({ data: await draft(db, tenant, user, plan.parse(req.body)) });
   });
   router.get("/:id", async (req, res) => {
     const { rows } = await db.query(
@@ -130,4 +122,23 @@ export function followups(repo: Repository) {
     res.json({ data });
   });
   return router;
+}
+
+export async function draft(
+  db: Query,
+  tenant: string,
+  user: string,
+  input: z.infer<typeof plan>,
+) {
+  const { projectId, text, requestId } = input;
+  const { rows } = await db.query(
+    `INSERT INTO followups(tenant,actor,project,query,request_id,state)
+ SELECT tenant,$2,id,$4,$5,'planned' FROM projects WHERE tenant=$1 AND id=$3
+ ON CONFLICT(tenant,actor,request_id) DO UPDATE SET request_id=excluded.request_id
+ WHERE followups.project=excluded.project AND followups.query=excluded.query RETURNING id,state`,
+    [tenant, user, projectId, text, requestId],
+  );
+  if (!rows.length) throw new Fault(409, "Project or request unavailable");
+
+  return rows[0];
 }

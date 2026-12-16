@@ -17,9 +17,9 @@ const db = await connect(
 );
 await migrate(db);
 afterAll(() => db.close());
-async function setup(provider?: Provider) {
+async function setup(provider?: Provider, config?: Integrations) {
   const repo = new Repository(db, "");
-  const application = app(repo, Buffer.from(randomUUID()), provider);
+  const application = app(repo, Buffer.from(randomUUID()), provider, config);
   const api = request(application);
   async function register() {
     const credentials = {
@@ -309,6 +309,17 @@ it("limits auditors and immediately revokes their access", async () => {
     key,
   ).expect(403);
   await call("get", "jobs/dead", undefined, key).expect(403);
+  await call(
+    "post",
+    "ai/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "draft_followup", arguments: {} },
+    },
+    key,
+  ).expect(403);
   await call(
     "patch",
     "tasks/" + task.id,
@@ -649,3 +660,240 @@ it.runIf(process.env.TEST_REDIS_URL)(
   },
   25000,
 );
+import { S3Client } from "@aws-sdk/client-s3";
+import { Webhook } from "svix";
+import { resend, storage, type Integrations } from "./src/providers.js";
+
+it("retries email safely and verifies signed, deduplicated webhook delivery", async () => {
+  const webhookSecret = "whsec_" + Buffer.from(randomUUID()).toString("base64");
+  const providerId = randomUUID(),
+    keys: string[] = [];
+  const server = createServer((req, res) => {
+    req.resume();
+    keys.push(String(req.headers["idempotency-key"]));
+    res.writeHead(keys.length === 1 ? 503 : 200, {
+      "Content-Type": "application/json",
+    });
+    res.end(JSON.stringify({ id: providerId }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error();
+    const { api, call, add, register } = await setup(undefined, {
+      webhookSecret,
+      send: resend(
+        "fixture",
+        "test@example.org",
+        "http://127.0.0.1:" + addr.port,
+      ),
+    });
+    const invitation = await add("invitations", {
+      email: "invitee@example.org",
+      role: "member",
+    });
+    const path = "invitations/" + invitation.id + "/email";
+    const body = { version: 1, confirm: true };
+    await call("post", path, { ...body, confirm: false }).expect(400);
+    await call(
+      "post",
+      path,
+      body,
+      (await register()).tokens.accessToken,
+    ).expect(409);
+    await Promise.all([
+      call("post", path, body).expect(200),
+      call("post", path, body).expect(200),
+    ]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+    const id = "msg_" + randomUUID(),
+      now = new Date();
+    const raw = JSON.stringify({
+      type: "email.delivered",
+      created_at: now.toISOString(),
+      data: { email_id: providerId },
+    });
+    const signed = (when: Date, payload = raw) =>
+      api
+        .post("/api/v1/webhooks/resend")
+        .set({
+          "Content-Type": "application/json",
+          "svix-id": id,
+          "svix-timestamp": String(Math.floor(+when / 1000)),
+          "svix-signature": new Webhook(webhookSecret).sign(id, when, raw),
+        })
+        .send(payload);
+    await signed(now, raw + " ").expect(401);
+    await signed(new Date(Date.now() - 3600000)).expect(401);
+    await Promise.all([signed(now).expect(204), signed(now).expect(204)]);
+    expect((await call("get", path)).body.data.status).toBe("email.delivered");
+    expect(
+      (await db.query("SELECT 1 FROM mail_events WHERE event_id=$1", [id]))
+        .rows,
+    ).toHaveLength(1);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it("round trips private S3 attachments with integrity and tenant checks", async () => {
+  let bytes = Buffer.alloc(0),
+    puts = 0,
+    signed = false;
+  const server = createServer(async (req, res) => {
+    signed = !!req.headers.authorization?.startsWith("AWS4-HMAC-SHA256");
+    if (req.method === "PUT") {
+      puts++;
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      bytes = Buffer.concat(chunks);
+      res.end();
+    } else if (req.method === "GET") {
+      res.setHeader("content-length", bytes.length);
+      res.end(bytes);
+    } else {
+      bytes = Buffer.alloc(0);
+      res.writeHead(204);
+      res.end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw Error();
+  const client = new S3Client({
+    region: "us-east-1",
+    forcePathStyle: true,
+    endpoint: "http://127.0.0.1:" + addr.port,
+    credentials: { accessKeyId: "local", secretAccessKey: "fixture" },
+  });
+  try {
+    const { api, tokens, task, register } = await setup(undefined, {
+      store: storage(client, "private"),
+    });
+    const path = "/api/v1/tasks/" + task.id + "/attachments/" + randomUUID();
+    const auth = { Authorization: "Bearer " + tokens.accessToken };
+    const put = (text: string) =>
+      api
+        .put(path)
+        .set(auth)
+        .type("application/octet-stream")
+        .send(Buffer.from(text));
+    await put("sample").expect(200);
+    expect(signed).toBe(true);
+    await put("sample").expect(200);
+    await put("different").expect(409);
+    expect(puts).toBe(1);
+    await api
+      .get(path)
+      .set("Authorization", "Bearer " + (await register()).tokens.accessToken)
+      .expect(404);
+    expect((await api.get(path).set(auth).expect(200)).body.toString()).toBe(
+      "sample",
+    );
+    bytes = Buffer.from("corrupted");
+    await api.get(path).set(auth).expect(502);
+    await api.delete(path).set(auth).expect(204);
+    await api.get(path).set(auth).expect(404);
+    expect(bytes).toHaveLength(0);
+  } finally {
+    client.destroy();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it("limits MCP tools to authorized evidence and cancellable drafts", async () => {
+  const { call, projectId, task, tenant, register } = await setup();
+  const rpc = async (method: string, params?: object, key?: string) =>
+    (
+      await call(
+        "post",
+        "ai/mcp",
+        { jsonrpc: "2.0", method, id: 1, params },
+        key,
+      ).expect(200)
+    ).body;
+  expect((await rpc("tools/list")).result.tools).toHaveLength(2);
+  const args = { text: "Review", projectId };
+  const invoke = (name: string, input: object, key?: string) =>
+    rpc("tools/call", { name, arguments: input }, key);
+  const matches = (await invoke("search_open_tasks", args)).result
+    .structuredContent.matches;
+  expect(matches[0].task_id).toBe(task.id);
+  expect(matches[0].content).toBeUndefined();
+  expect(
+    (
+      await invoke(
+        "search_open_tasks",
+        args,
+        (await register()).tokens.accessToken,
+      )
+    ).result.structuredContent.matches,
+  ).toEqual([]);
+  expect(
+    (await invoke("search_open_tasks", { ...args, url: "https://example.org" }))
+      .error.code,
+  ).toBe(-32602);
+  expect((await invoke("approve", {})).error.code).toBe(-32602);
+  const input = { ...args, intent: "draft", requestId: randomUUID() };
+  const run = (await invoke("draft_followup", input)).result.structuredContent;
+  expect(
+    (await invoke("draft_followup", input)).result.structuredContent.id,
+  ).toBe(run.id);
+  expect(
+    (await call("post", "ai/followups/" + run.id, { action: "cancel" })).body
+      .data.state,
+  ).toBe("cancelled");
+  expect(
+    (
+      await db.query("SELECT 1 FROM jobs WHERE tenant=$1 AND kind='followup'", [
+        tenant,
+      ])
+    ).rows,
+  ).toHaveLength(0);
+});
+it("keeps core reads available without provider credentials", async () => {
+  const { call, add } = await setup();
+  const invitation = await add("invitations", {
+    email: "missing@example.org",
+    role: "member",
+  });
+  await call("post", "invitations/" + invitation.id + "/email", {
+    confirm: true,
+    version: 1,
+  }).expect(503);
+  await call("get", "tasks").expect(200);
+});
+it("recovers a pending attachment after storage failure without exposing provider errors", async () => {
+  const keys: string[] = [];
+  const { task, tokens, api } = await setup(undefined, {
+    store: {
+      async put(key) {
+        keys.push(key);
+        if (keys.length === 1) throw new Error("private object key");
+      },
+      async get() {
+        return Buffer.from("fixture");
+      },
+      async remove() {},
+    },
+  });
+  const path = "/api/v1/tasks/" + task.id + "/attachments/" + randomUUID();
+  const auth = { Authorization: "Bearer " + tokens.accessToken };
+  const upload = () =>
+    api
+      .put(path)
+      .set(auth)
+      .type("application/octet-stream")
+      .send(Buffer.from("fixture"));
+  const failed = await upload().expect(500);
+  expect(failed.text).not.toContain("private object key");
+  await api.get(path).set(auth).expect(404);
+  await upload().expect(200);
+  expect(keys[0]).toBe(keys[1]);
+  await api.get(path).set(auth).expect(200);
+});

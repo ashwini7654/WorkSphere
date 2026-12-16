@@ -1,3 +1,6 @@
+import { integrations, webhook } from "./integrations.js";
+import type { Integrations } from "./providers.js";
+import { tools } from "./tools.js";
 import { realtime } from "./live.js";
 import { followups } from "./followups.js";
 import { insights } from "./insights.js";
@@ -12,7 +15,12 @@ import { Service } from "./service.js";
 import { Fault, kinds } from "./validation.js";
 import { Repository } from "./repository.js";
 import type { Provider } from "./ai.js";
-export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
+export function app(
+  repo: Repository,
+  key: Uint8Array,
+  provider?: Provider,
+  config: Integrations = {},
+) {
   const api = express(),
     router = express.Router();
   api.disable("x-powered-by");
@@ -25,6 +33,11 @@ export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
     res.json({ status: "ready" });
   });
   const auth = authentication(repo.db, key);
+  api.post(
+    "/api/v1/webhooks/resend",
+    express.raw({ type: "application/json", limit: "64kb", inflate: false }),
+    webhook(repo.db, config),
+  );
   api.use("/api/v1", express.json({ limit: "16kb" }));
   api.use("/api/v1/auth", auth.router);
   api.use("/api/v1", auth.authorize, router);
@@ -44,6 +57,8 @@ export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
     next();
   });
 
+  router.use(integrations(repo.db, config));
+  router.post("/ai/mcp", tools(repo));
   router.use(realtime(repo.db));
   router.use("/ai/followups", followups(repo));
   function bind(handler: ReturnType<typeof collection>): RequestHandler {

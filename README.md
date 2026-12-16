@@ -51,3 +51,7 @@ See the [service guide](apps/analytics/PHASE6.md) for deployment, authenticated 
 ## Phase 7 — Real-time updates and queues
 
 See the [worker and event guide](apps/api/PHASE7.md) for Redis setup, streaming, follow-up approvals and recovery.
+
+## Phase 8 — Third-party integrations
+
+See the [integration guide](apps/api/PHASE8.md) for invitation delivery, signed webhooks, task attachments and controlled AI tools.
