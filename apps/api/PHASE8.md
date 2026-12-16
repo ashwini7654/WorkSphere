@@ -2,6 +2,10 @@
 
 Run npm ci from the root. Follow the [API setup](README.md). Startup applies migration 005. Use synthetic accounts and sandbox services. All paths below start at /api/v1. Credentials go in the ignored apps/api/.env. Unconfigured providers return 503 on use. The application has no paid plans, so this phase does not introduce a payment provider.
 
+## Verify local credentials
+
+Run `npm run verify:integrations -w api` from the root. This checks Gmail SMTP login over TLS with GMAIL_SMTP (email address) and GMAIL_APP_PASSWORD, then calls HeadBucket using S3_BUCKET, AWS_REGION and the AWS SDK credential chain. It sends no mail and writes no objects. The Gmail check is independent of Resend invitation delivery.
+
 ## Invitation delivery
 
 Set RESEND_API_KEY and MAIL_FROM (a verified sender email without a display name). Set RESEND_WEBHOOK_SECRET to the endpoint signing secret. Configure a dedicated HTTPS webhook for POST /webhooks/resend with email.delivered, email.bounced and email.failed. The API verifies [Resend webhook signatures](https://resend.com/docs/dashboard/webhooks/verify-webhooks-requests) using Svix over the original body before parsing. Subscribe only to supported events for this application.
