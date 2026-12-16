@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.env*
+!.env.example
+*.tsbuildinfo
+coverage/
+next-env.d.ts
+1796707410838-jjzwy6eya2o-01-worksphere-project-assessment.docx

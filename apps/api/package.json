@@ -1,0 +1,37 @@
+{
+  "name": "api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify:integrations": "node --env-file=.env --import tsx src/verify-integrations.ts",
+    "worker": "node --env-file-if-exists=.env --import tsx src/worker.ts",
+    "dev": "node --env-file-if-exists=.env --watch --import tsx src/server.ts",
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
+    "@electric-sql/pglite": "^0.6.3",
+    "bullmq": "^6.7.15",
+    "express": "^5.3.0",
+    "ioredis": "^6.2.0",
+    "jose": "^6.3.1",
+    "nodemailer": "^10.6.7",
+    "pg": "^8.23.1",
+    "svix": "^2.11.2",
+    "zod": "^4.6.7"
+  }
+}
