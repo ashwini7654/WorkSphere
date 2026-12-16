@@ -1,5 +1,5 @@
 import { HeadBucketCommand, S3Client } from "@aws-sdk/client-s3";
-import { createTransport } from "nodemailer";
+import { gmailTransport } from "./providers.js";
 
 async function verify(name: string, check: () => Promise<void>) {
   try {
@@ -12,18 +12,7 @@ async function verify(name: string, check: () => Promise<void>) {
 }
 
 await verify("Gmail SMTP authentication", async () => {
-  const user = process.env.GMAIL_SMTP?.trim();
-  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
-  if (!user || !pass) throw Error();
-  const transport = createTransport({
-    host: "smtp.gmail.com",
-    port: 465,
-    secure: true,
-    connectionTimeout: 12000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-    auth: { user, pass },
-  });
+  const transport = gmailTransport();
   try {
     await transport.verify();
   } finally {

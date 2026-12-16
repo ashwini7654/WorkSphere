@@ -1,20 +1,22 @@
 # Phase 8 — Integrations and controlled tools
 
-Run npm ci from the root. Follow the [API setup](README.md). Startup applies migration 005. Use synthetic accounts and sandbox services. All paths below start at /api/v1. Credentials go in the ignored apps/api/.env. Unconfigured providers return 503 on use. The application has no paid plans, so this phase does not introduce a payment provider.
+Run npm ci from the root. Follow the [API setup](README.md). Startup applies migrations 005 and 006. Use synthetic accounts and sandbox services. All paths below start at /api/v1. Credentials go in the ignored apps/api/.env. Unconfigured providers return 503 on use. The application has no paid plans, so this phase does not introduce a payment provider.
 
 ## Verify local credentials
 
-Run `npm run verify:integrations -w api` from the root. This checks Gmail SMTP login over TLS with GMAIL_SMTP (email address) and GMAIL_APP_PASSWORD, then calls HeadBucket using S3_BUCKET, AWS_REGION and the AWS SDK credential chain. It sends no mail and writes no objects. The Gmail check is independent of Resend invitation delivery.
+Run `npm run verify:integrations -w api` from the root. This checks Gmail SMTP login over TLS with GMAIL_SMTP (email address) and GMAIL_APP_PASSWORD, then calls HeadBucket using S3_BUCKET, AWS_REGION and the AWS SDK credential chain. It sends no mail and writes no objects. The check uses the same Gmail transport as delivery.
 
 ## Invitation delivery
 
-Set RESEND_API_KEY and MAIL_FROM (a verified sender email without a display name). Set RESEND_WEBHOOK_SECRET to the endpoint signing secret. Configure a dedicated HTTPS webhook for POST /webhooks/resend with email.delivered, email.bounced and email.failed. The API verifies [Resend webhook signatures](https://resend.com/docs/dashboard/webhooks/verify-webhooks-requests) using Svix over the original body before parsing. Subscribe only to supported events for this application.
+Set GMAIL_SMTP to the sender address and GMAIL_APP_PASSWORD to its app password in the ignored API environment. Restart Express. WorkSphere uses Gmail SMTP over TLS on port 465. Missing credentials disable delivery.
 
 1. The organization owner creates an invitation through POST /invitations. Creation alone sends nothing.
-2. To request delivery explicitly, POST /invitations/{id}/email with the current integer version and confirm set to true. Recipient comes from the stored invitation. The provider receives a fixed plain-text notification. The message does not grant membership. Use the existing owner-managed membership flow.
-3. GET /invitations/{id}/email returns the latest attempted version and provider status. Accepted means the provider returned an ID. Webhooks supply delivery outcomes.
+2. To request delivery explicitly, POST /invitations/{id}/email with the current integer version and confirm set to true. The recipient comes from the stored invitation. The fixed message does not grant membership.
+3. GET /invitations/{id}/email reports the latest attempted version and transport. Accepted means Gmail accepted submission. It does not prove inbox delivery.
 
-A database row reserves each tenant, invitation and version. The same tuple is the provider idempotency key. Sends lock the reservation and invitation, with three attempts at most, three seconds per attempt and bounded backoff. An uncertain attempt can be retried with the same version within 23 hours. After that, reconcile against the provider before reissuing. A sent message cannot be recalled. The activity log records successful acceptance. Webhooks rely on signatures instead of a user JWT. Provider IDs establish ownership. The unique event ID suppresses replays. Early unmatched events return 503 for retry.
+PostgreSQL reserves the tenant, invitation and version before SMTP submission. Repeated requests for an accepted version return success without resending. An interrupted or rejected attempt remains unconfirmed. Check Gmail Sent before deliberately issuing a new version. This conservative approach prevents automatic duplicate sends after ambiguous errors. Successful acceptance is audited.
+
+Legacy Resend delivery events remain supported for previous Resend invitations via POST /webhooks/resend and RESEND_WEBHOOK_SECRET. Gmail does not emit these webhooks. The test suite verifies signed webhook replay protection separately.
 
 ## Private task attachments
 

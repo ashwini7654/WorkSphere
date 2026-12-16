@@ -58,7 +58,7 @@ export function webhook(db: Database, config: Integrations): RequestHandler {
       .parse(verified);
     const { rows } = await db.query(
       `INSERT INTO mail_events(event_id,provider_id,kind,occurred)
- SELECT $1,provider_id,$3,$4 FROM invitation_mail WHERE provider_id=$2
+ SELECT $1,provider_id,$3,$4 FROM invitation_mail WHERE provider_id=$2 AND transport='resend'
  ON CONFLICT(event_id) DO NOTHING RETURNING event_id`,
       [id, event.data.email_id, event.type, event.created_at],
     );
@@ -92,15 +92,17 @@ export function integrations(db: Database, config: Integrations) {
     const send = config.send;
     if (!send) throw new Fault(503, "Email disabled");
     const args = [tenant, id, version];
-    await db.query(
-      `INSERT INTO invitation_mail(tenant,invitation,version,actor)
- SELECT tenant,id,version,$4 FROM invitations WHERE tenant=$1 AND id=$2 AND version=$3 ON CONFLICT DO NOTHING`,
-      [...args, user],
+    // SMTP has no idempotency key. Only the request that reserves this version may send.
+    const transport = config.transport ?? "resend";
+    const reserved = await db.query(
+      `INSERT INTO invitation_mail(tenant,invitation,version,actor,transport)
+ SELECT tenant,id,version,$4,$5 FROM invitations WHERE tenant=$1 AND id=$2 AND version=$3 ON CONFLICT DO NOTHING RETURNING invitation`,
+      [...args, user, transport],
     );
     await db.transaction(async (tx) => {
       const item = (
         await tx.query(
-          `SELECT i.email,m.provider_id,m.created<now()-interval '23 hours' AS expired
+          `SELECT i.email,m.provider_id,m.transport,m.created<now()-interval '23 hours' AS expired
  FROM invitation_mail m JOIN invitations i ON i.tenant=m.tenant AND i.id=m.invitation AND i.version=m.version
  WHERE m.tenant=$1 AND m.invitation=$2 AND m.version=$3 FOR UPDATE`,
           args,
@@ -108,6 +110,14 @@ export function integrations(db: Database, config: Integrations) {
       ).rows[0];
       if (!item) throw new Fault(409, "Invitation unavailable or changed");
       if (item.provider_id) return;
+      if (
+        item.transport !== transport ||
+        (transport === "gmail" && !reserved.rows.length)
+      )
+        throw new Fault(
+          409,
+          "Delivery already attempted. Check provider before reissuing.",
+        );
       if (item.expired)
         throw new Fault(409, "Check provider status before reissuing");
       const providerId = z.uuid().parse(await send(item.email, args.join("/")));
@@ -121,7 +131,7 @@ export function integrations(db: Database, config: Integrations) {
   });
   router.get(mail, async (req, res) => {
     const { rows } = await db.query(
-      `SELECT m.version,coalesce(e.kind,CASE WHEN m.provider_id IS NULL THEN 'pending' ELSE 'accepted' END) AS status
+      `SELECT m.version,m.transport,coalesce(e.kind,CASE WHEN m.provider_id IS NOT NULL THEN 'accepted' WHEN m.transport='gmail' THEN 'unconfirmed' ELSE 'pending' END) AS status
  FROM invitation_mail m LEFT JOIN mail_events e ON e.provider_id=m.provider_id
  WHERE tenant=$1 AND invitation=$2 ORDER BY m.version DESC,e.occurred DESC LIMIT 1`,
       [res.locals.tenant, uid.parse(req.params.id)],

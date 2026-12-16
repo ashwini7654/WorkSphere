@@ -7,8 +7,11 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { Fault } from "./validation.js";
+import { createTransport } from "nodemailer";
+import { randomUUID } from "node:crypto";
 
 export interface Integrations {
+  transport?: "gmail" | "resend";
   webhookSecret?: string;
   send?: (email: string, key: string) => Promise<string>;
   store?: {
@@ -93,10 +96,53 @@ export function storage(client: S3Client, Bucket: string) {
       }),
   };
 }
-export function configure(env = process.env): Integrations {
+export function gmailTransport(env = process.env) {
+  const user = z.email().parse(env.GMAIL_SMTP?.trim());
+  const pass = env.GMAIL_APP_PASSWORD?.replace(/\s/g, "");
+  if (!pass) throw new Error("Missing Gmail app password");
+  return createTransport({
+    host: "smtp.gmail.com",
+    port: 465,
+    secure: true,
+    connectionTimeout: 12000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    auth: { user, pass },
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+}
+
+export function configure(
+  env = process.env,
+  createMailer = gmailTransport,
+): Integrations {
   const settings: Integrations = { webhookSecret: env.RESEND_WEBHOOK_SECRET };
-  if (env.RESEND_API_KEY && env.MAIL_FROM)
-    settings.send = resend(env.RESEND_API_KEY, env.MAIL_FROM);
+  if (env.GMAIL_SMTP && env.GMAIL_APP_PASSWORD) {
+    settings.transport = "gmail";
+    settings.send = async (to) => {
+      const id = randomUUID();
+      const mailer = createMailer(env);
+      try {
+        const receipt = await mailer.sendMail({
+          from: env.GMAIL_SMTP!.trim(),
+          to: z.email().parse(to),
+          messageId: `<${id}@worksphere.local>`,
+          subject: "WorkSphere workspace invitation",
+          text: "You have been invited to a WorkSphere workspace. Contact your workspace owner to arrange access.",
+        });
+        if (!receipt.accepted.length || receipt.rejected.length) throw Error();
+        return id;
+      } catch {
+        throw new Fault(
+          502,
+          "Gmail acceptance unconfirmed. Check Sent before reissuing.",
+        );
+      } finally {
+        mailer.close();
+      }
+    };
+  }
   if (env.S3_BUCKET && env.AWS_REGION) {
     const endpoint = env.S3_ENDPOINT;
     if (

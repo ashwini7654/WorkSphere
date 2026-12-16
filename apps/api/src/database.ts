@@ -39,7 +39,7 @@ export async function connect(url?: string, dir?: string): Promise<Database> {
   };
 }
 export async function migrate(db: Database) {
-  for (const version of [1, 2, 3, 4, 5]) {
+  for (const version of [1, 2, 3, 4, 5, 6]) {
     const sql = await readFile(
       new URL(`../migrations/00${version}.sql`, import.meta.url),
       "utf8",

@@ -897,3 +897,82 @@ it("recovers a pending attachment after storage failure without exposing provide
   expect(keys[0]).toBe(keys[1]);
   await api.get(path).set(auth).expect(200);
 });
+import { configure } from "./src/providers.js";
+import { createTransport } from "nodemailer";
+import { createServer as smtpServer } from "node:net";
+
+it("delivers one confirmed Gmail invitation and blocks ambiguous SMTP replay", async () => {
+  const messages: string[] = [];
+  const server = smtpServer((socket) => {
+    socket.write("220 localhost ready\r\n");
+    let buffer = "",
+      data = false;
+    socket.on("data", (bytes) => {
+      buffer += bytes.toString();
+      while (true) {
+        const end = buffer.indexOf(data ? "\r\n.\r\n" : "\r\n");
+        if (end < 0) return;
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + (data ? 5 : 2));
+        if (data) {
+          messages.push(line);
+          data = false;
+          if (messages.length === 2) {
+            socket.destroy();
+            return;
+          }
+          socket.write("250 queued\r\n");
+        } else if (line === "DATA") {
+          data = true;
+          socket.write("354 start\r\n");
+        } else if (line === "QUIT") {
+          socket.end("221 goodbye\r\n");
+          return;
+        } else socket.write("250 localhost\r\n");
+      }
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error();
+    const config = configure(
+      { GMAIL_SMTP: "sender@example.org", GMAIL_APP_PASSWORD: "fixture" },
+      () =>
+        createTransport({
+          host: "127.0.0.1",
+          port: addr.port,
+          secure: false,
+          ignoreTLS: true,
+        }),
+    );
+    const { call, add } = await setup(undefined, config);
+    const invite = await add("invitations", {
+      email: "recipient@example.org",
+      role: "member",
+    });
+    const path = "invitations/" + invite.id + "/email";
+    const send = (version: number) =>
+      call("post", path, { version, confirm: true });
+    await send(1).expect(200);
+    await send(1).expect(200);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("To: recipient@example.org");
+    expect(messages[0]).toContain("Subject: WorkSphere workspace invitation");
+    expect((await call("get", path)).body.data).toMatchObject({
+      transport: "gmail",
+      status: "accepted",
+    });
+    await call("patch", "invitations/" + invite.id, {
+      version: 1,
+      role: "manager",
+    }).expect(200);
+    await send(2).expect(502);
+    await send(2).expect(409);
+    expect(messages).toHaveLength(2);
+    expect((await call("get", path)).body.data.status).toBe("unconfirmed");
+  } finally {
+    server.close();
+  }
+});
