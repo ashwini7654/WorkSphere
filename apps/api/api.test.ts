@@ -19,7 +19,8 @@ await migrate(db);
 afterAll(() => db.close());
 async function setup(provider?: Provider) {
   const repo = new Repository(db, "");
-  const api = request(app(repo, Buffer.from(randomUUID()), provider));
+  const application = app(repo, Buffer.from(randomUUID()), provider);
+  const api = request(application);
   async function register() {
     const credentials = {
       email: randomUUID() + "@example.org",
@@ -66,6 +67,7 @@ async function setup(provider?: Provider) {
     milestoneId: milestone.id,
   });
   return {
+    application,
     register,
     user,
     login,
@@ -301,6 +303,13 @@ it("limits auditors and immediately revokes their access", async () => {
   await call("get", "tasks", undefined, key).expect(200);
   await call("get", "exports/activity", undefined, key).expect(403);
   await call(
+    "post",
+    "ai/followups",
+    { projectId, text: "Review", requestId: randomUUID() },
+    key,
+  ).expect(403);
+  await call("get", "jobs/dead", undefined, key).expect(403);
+  await call(
     "patch",
     "tasks/" + task.id,
     { version: 1, done: true },
@@ -478,4 +487,165 @@ it.runIf(process.env.LIVE_ANALYTICS === "true")(
     );
     expect((await measure()).cycle_samples).toBe(0);
   },
+);
+import { processJob, queues, schedule } from "./src/jobs.js";
+import { once } from "node:events";
+
+it("replays tenant events from the last cursor and rejects retired credentials", async () => {
+  const { application, tokens, task, call, projectId } = await setup();
+  const server = application.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw Error();
+  const url = "http://127.0.0.1:" + addr.port + "/api/v1/events";
+  const headers = { Authorization: "Bearer " + tokens.accessToken };
+  async function read(cursor: string) {
+    const r = await fetch(url, {
+      headers: { ...headers, "Last-Event-ID": cursor },
+      signal: AbortSignal.timeout(3500),
+    });
+    const reader = r.body!.getReader();
+    let text = "";
+    try {
+      while (!text.includes("data: "))
+        text += new TextDecoder().decode((await reader.read()).value);
+      return JSON.parse(text.split("data: ")[1].split("\n")[0]);
+    } finally {
+      await reader.cancel();
+    }
+  }
+  try {
+    const project = await read("0");
+    expect(project.record_id).toBe(projectId);
+    const event = await read(project.seq);
+    expect(event.record_id).toBe(task.id);
+    await call("post", "auth/logout", {}).expect(204);
+    expect((await fetch(url, { headers })).status).toBe(401);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it("resumes a followup, requires approval and sends one in-app reminder", async () => {
+  const { call, tenant, task, user, projectId } = await setup();
+  await call("patch", "tasks/" + task.id, {
+    assigneeId: user,
+    version: 1,
+  }).expect(200);
+  const path = "ai/followups";
+  const body = { requestId: randomUUID(), projectId, text: "Review" };
+  const run = (await call("post", path, body).expect(200)).body.data;
+  expect((await call("post", path, body)).body.data.id).toBe(run.id);
+  const step = (action: string) =>
+    call("post", path + "/" + run.id, { action });
+  await step("approve").expect(409);
+  expect((await step("plan")).body.data).toMatchObject({
+    task: task.id,
+    recipient: user,
+    state: "approval",
+  });
+  expect((await call("get", path + "/" + run.id)).body.data.state).toBe(
+    "approval",
+  );
+  await Promise.all([step("approve").expect(200), step("approve").expect(200)]);
+  const { rows } = await db.query(
+    "SELECT id,generation FROM jobs WHERE tenant=$1 AND kind='followup'",
+    [tenant],
+  );
+  expect(rows).toHaveLength(1);
+  await processJob(db, rows[0]);
+  await processJob(db, rows[0]);
+  expect((await call("get", "notifications")).body.data).toHaveLength(1);
+  expect((await call("get", path + "/" + run.id)).body.data.delivery).toBe(
+    "done",
+  );
+  const next = (
+    await call("post", path, {
+      ...body,
+      requestId: randomUUID(),
+      text: "zzzzz",
+    })
+  ).body.data;
+  await call("patch", "tasks/" + task.id, { version: 2, done: true }).expect(
+    200,
+  );
+  expect(
+    (await call("post", path + "/" + next.id, { action: "plan" })).body.data
+      .state,
+  ).toBe("escalated");
+});
+
+it("deduplicates scheduled reminders and skips completed work", async () => {
+  const { tenant, user, task, call } = await setup();
+  await call("patch", "milestones/" + task.milestoneId, {
+    version: 1,
+    due: "2020-01-01",
+  }).expect(200);
+  await call("patch", "tasks/" + task.id, {
+    version: 1,
+    assigneeId: user,
+  }).expect(200);
+  await schedule(db);
+  await schedule(db);
+  const { rows } = await db.query(
+    "SELECT id,generation FROM jobs WHERE tenant=$1 AND kind='reminder'",
+    [tenant],
+  );
+  expect(rows).toHaveLength(1);
+  await call("patch", "tasks/" + task.id, { version: 2, done: true }).expect(
+    200,
+  );
+  await processJob(db, rows[0]);
+  expect((await call("get", "notifications")).body.data).toHaveLength(0);
+});
+
+it.runIf(process.env.TEST_REDIS_URL)(
+  "restarts BullMQ after lost acknowledgment and recovers a dead letter",
+  async () => {
+    const { tenant, call } = await setup();
+    const url = process.env.TEST_REDIS_URL!,
+      name = "test-" + randomUUID();
+    const jobs = async () =>
+      (await db.query("SELECT * FROM jobs WHERE tenant=$1", [tenant])).rows;
+    const rows = await jobs();
+    const bad = rows.find((r) => r.kind === "analytics").id;
+    const lost = rows.find((r) => r.kind === "notification").id;
+    let attempts = 0;
+    const fail: typeof processJob = async (d, p) => {
+      if ((p as any).id === bad) {
+        attempts++;
+        throw Error();
+      }
+      await processJob(d, p);
+      if ((p as any).id === lost) throw Error();
+    };
+    let q = queues(db, url, name, fail);
+    async function until(ok: () => Promise<boolean>) {
+      for (let i = 0; i < 100; i++) {
+        if (await ok()) return;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      throw Error("Queue did not settle");
+    }
+    try {
+      await q.dispatch(tenant);
+      await until(
+        async () =>
+          attempts === 3 && (await jobs()).some((j) => j.status === "dead"),
+      );
+      expect((await call("get", "jobs/dead")).body.data).toHaveLength(1);
+      await q.close();
+      q = queues(db, url, name);
+      await call("post", "jobs/" + bad + "/retry", {}).expect(202);
+      await call("post", "jobs/" + bad + "/retry", {}).expect(409);
+      await q.dispatch(tenant);
+      await until(async () => (await jobs()).every((j) => j.status === "done"));
+      expect((await call("get", "notifications")).body.data).toHaveLength(2);
+      expect((await call("get", "project-counts")).body.data[0].total).toBe(1);
+    } finally {
+      await q.close();
+    }
+  },
+  25000,
 );

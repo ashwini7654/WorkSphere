@@ -47,3 +47,7 @@ See the [processing guide](apps/analytics/README.md) for installation, authentic
 ## Phase 6 — FastAPI analytics and recommendations
 
 See the [service guide](apps/analytics/PHASE6.md) for deployment, authenticated requests, metric definitions and test results.
+
+## Phase 7 — Real-time updates and queues
+
+See the [worker and event guide](apps/api/PHASE7.md) for Redis setup, streaming, follow-up approvals and recovery.

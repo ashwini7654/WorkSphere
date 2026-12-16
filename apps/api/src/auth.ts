@@ -170,7 +170,7 @@ export function authentication(db: Database, key: Uint8Array) {
       )
     ).rows[0];
     if (!identity) throw unauthorized();
-    Object.assign(res.locals, identity, { session: sub });
+    Object.assign(res.locals, identity, { session: sub, generation, expires:Number(verified.payload.exp)*1000 });
     next();
   };
   return { router, authorize };

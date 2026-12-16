@@ -1,3 +1,5 @@
+import { realtime } from "./live.js";
+import { followups } from "./followups.js";
 import { insights } from "./insights.js";
 import { exportActivity } from "./export.js";
 import { authentication, permission, limiter } from "./auth.js";
@@ -42,6 +44,8 @@ export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
     next();
   });
 
+  router.use(realtime(repo.db));
+  router.use("/ai/followups", followups(repo));
   function bind(handler: ReturnType<typeof collection>): RequestHandler {
     return async (req, res, next) => {
       await handler(

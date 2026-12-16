@@ -1,3 +1,4 @@
+import { recordChange } from "./jobs.js";
 import type { Database, Query } from "./database.js";
 import { Fault, type Kind } from "./validation.js";
 import { indexTask } from "./search.js";
@@ -135,6 +136,16 @@ export class Repository {
       }
       await this.q.query("RELEASE SAVEPOINT indexing");
     }
+    if (k === "tasks" || k === "projects")
+      await recordChange(
+        this.q,
+        t,
+        k,
+        row.id,
+        k === "tasks" ? String(row.projectId) : row.id,
+        remove ? "deleted" : row.version === 1 ? "created" : "updated",
+        row.version,
+      );
     await this.log(t, "activity", {
       completed:
         k === "tasks" && !remove && previousDone !== row.done ? row.done : null,
