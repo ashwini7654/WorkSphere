@@ -1,23 +1,33 @@
-import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import type { Database, Query } from "./database.js";
+import type { Kind } from "./validation.js";
+import { indexTask } from "./search.js";
 export type Row = { id: string; version: number; [key: string]: unknown };
+type Table = Kind | "activity" | "ai_requests";
+const quote = (key: string) => '"' + key.replaceAll('"', '""') + '"';
 export class Repository {
-  db: DatabaseSync;
-  constructor(path = ":memory:") {
-    this.db = new DatabaseSync(path);
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS records(tenant TEXT,kind TEXT,id TEXT,data TEXT,PRIMARY KEY(tenant,kind,id))",
+  constructor(
+    public db: Database,
+    public user: string,
+    public enabled = true,
+    private q: Query = db,
+  ) {}
+  transaction<T>(fn: (repo: Repository) => Promise<T>) {
+    return this.db.transaction((tx) =>
+      fn(new Repository(this.db, this.user, this.enabled, tx)),
     );
   }
-  get(t: string, k: string, id: string): Row | undefined {
-    const r = this.db
-      .prepare("SELECT data FROM records WHERE tenant=? AND kind=? AND id=?")
-      .get(t, k, id);
-    return r && JSON.parse(String(r.data));
+  async get(t: string, k: Kind, id: string): Promise<Row | undefined> {
+    const { rows } = await this.q.query(
+      "SELECT to_jsonb(r)-'tenant'-'seq' AS data FROM " +
+        k +
+        " r WHERE tenant=$1 AND id=$2 FOR UPDATE",
+      [t, id],
+    );
+    return rows[0]?.data;
   }
-  rows(
+  async rows(
     t: string,
-    k: string,
+    k: Table,
     {
       limit = 25,
       offset = 0,
@@ -29,64 +39,77 @@ export class Repository {
       projectId?: string;
       taskId?: string;
     } = {},
-  ): Row[] {
-    return this.db
-      .prepare(
-        "SELECT data FROM records WHERE tenant=? AND kind=? AND (? IS NULL OR json_extract(data,'$.projectId')=?) AND (? IS NULL OR json_extract(data,'$.taskId')=?) ORDER BY rowid DESC LIMIT ? OFFSET ?",
+  ): Promise<Row[]> {
+    const { rows } = await this.q.query(
+      `SELECT to_jsonb(r)-'tenant'-'seq' AS data FROM ${k} r WHERE tenant=$1 AND ($2::text IS NULL OR to_jsonb(r)->>'projectId'=$2) AND ($3::text IS NULL OR to_jsonb(r)->>'taskId'=$3) ORDER BY seq DESC LIMIT $4 OFFSET $5`,
+      [t, projectId ?? null, taskId ?? null, limit, offset],
+    );
+    return rows.map((r) => r.data);
+  }
+  async references(t: string, child: string, key: string, id: string) {
+    return (
+      await this.q.query(
+        "SELECT 1 FROM " +
+          quote(child) +
+          " WHERE tenant=$1 AND " +
+          quote(key) +
+          "=$2 LIMIT 1",
+        [t, id],
       )
-      .all(
-        t,
-        k,
-        projectId ?? null,
-        projectId ?? null,
-        taskId ?? null,
-        taskId ?? null,
-        limit,
-        offset,
-      )
-      .map((r) => JSON.parse(String(r.data)));
+    ).rows.length;
   }
-  log(t: string, k: string, fields: object) {
-    const id = randomUUID();
-    this.db
-      .prepare("INSERT INTO records VALUES(?,?,?,?)")
-      .run(
-        t,
-        k,
-        id,
-        JSON.stringify({ id, at: new Date().toISOString(), ...fields }),
-      );
+  async log(t: string, k: Table, fields: object) {
+    const values = [t, ...Object.values(fields)];
+    await this.q.query(
+      "INSERT INTO " +
+        k +
+        "(tenant," +
+        Object.keys(fields).map(quote).join(",") +
+        ") VALUES(" +
+        values.map((_, i) => "$" + (i + 1)).join(",") +
+        ")",
+      values,
+    );
   }
-  references(t: string, child: string, key: string, id: string) {
-    return this.db
-      .prepare(
-        "SELECT 1 FROM records WHERE tenant=? AND kind=? AND json_extract(data,?)=?",
-      )
-      .get(t, child, "$." + key, id);
-  }
-  transaction<T>(fn: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = fn();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-  }
-  save(t: string, k: string, row: Row, requestId: string, remove = false) {
+  async save(t: string, k: Kind, row: Row, requestId: string, remove = false) {
     if (remove)
-      this.db
-        .prepare("DELETE FROM records WHERE tenant=? AND kind=? AND id=?")
-        .run(t, k, row.id);
+      await this.q.query("DELETE FROM " + k + " WHERE tenant=$1 AND id=$2", [
+        t,
+        row.id,
+      ]);
+    else if (row.version === 1) await this.log(t, k, row);
     else
-      this.db
-        .prepare(
-          "INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(tenant,kind,id) DO UPDATE SET data=excluded.data",
-        )
-        .run(t, k, row.id, JSON.stringify(row));
-    this.log(t, "activity", {
+      await this.q.query(
+        "UPDATE " +
+          k +
+          " SET " +
+          Object.keys(row)
+            .map((key, i) => quote(key) + "=$" + (i + 3))
+            .join(",") +
+          " WHERE tenant=$1 AND id=$2",
+        [t, row.id, ...Object.values(row)],
+      );
+    if (k === "organizations" && row.version === 1) {
+      await this.q.query(
+        "INSERT INTO users VALUES($1,$2) ON CONFLICT(id) DO NOTHING",
+        [this.user, this.user + "@example.invalid"],
+      );
+      await this.q.query(
+        "INSERT INTO memberships(tenant,user_id,role) VALUES($1,$2,'owner')",
+        [t, this.user],
+      );
+    }
+    if (k === "tasks" && !remove && this.enabled) {
+      await this.q.query("SAVEPOINT indexing");
+      try {
+        await indexTask(this.q, t, row.id, String(row.title), row.version);
+      } catch {
+        await this.q.query("ROLLBACK TO SAVEPOINT indexing");
+        console.warn("Task indexing failed", requestId);
+      }
+      await this.q.query("RELEASE SAVEPOINT indexing");
+    }
+    await this.log(t, "activity", {
       requestId,
       kind: k,
       recordId: row.id,

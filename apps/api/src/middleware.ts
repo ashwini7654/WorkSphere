@@ -20,8 +20,9 @@ export function authorize(keys: Map<string, string>): RequestHandler {
   };
 }
 export const errors: ErrorRequestHandler = (err, req, res, next) => {
-  const fault =
-    err instanceof Fault
+  const fault = ["23505", "23503"].includes(err.code)
+    ? new Fault(409, "Database constraint conflict")
+    : err instanceof Fault
       ? err
       : err instanceof ZodError || err.status === 400
         ? new Fault(400, "Invalid request")

@@ -1,3 +1,4 @@
+import { summaryTasks } from "./search.js";
 import { z } from "zod";
 import { Fault } from "./validation.js";
 import type { Service } from "./service.js";
@@ -54,8 +55,9 @@ export function compatible(
 }
 export async function report(s: Service, input: unknown, provider?: Provider) {
   const { projectId } = z.strictObject({ projectId: z.uuid() }).parse(input);
-  s.require("projects", projectId);
-  const tasks = s.repo.rows(s.tenant, "tasks", { projectId, limit: 20 });
+  await s.require("projects", projectId);
+  const tasks = await summaryTasks(s.repo.db, s.tenant, s.repo.user, projectId);
+  if (!tasks.length) throw new Fault(404, "No accessible tasks");
   const start = Date.now();
   let outcome = "failed",
     attempts = 0;
@@ -87,7 +89,7 @@ export async function report(s: Service, input: unknown, provider?: Provider) {
       }
     }
   } finally {
-    s.repo.log(s.tenant, "ai_requests", {
+    await s.repo.log(s.tenant, "ai_requests", {
       requestId: s.requestId,
       promptVersion,
       model: provider?.model,

@@ -31,3 +31,7 @@ Run npm test, npm run lint, npm run typecheck and npm run build from the root. P
 ## Phase 2 — Express API
 
 See the [API guide](apps/api/README.md) for setup, endpoints, project summaries and test results.
+
+## Phase 3 — PostgreSQL and retrieval
+
+Start with the [database setup and verification guide](apps/api/PHASE3.md).

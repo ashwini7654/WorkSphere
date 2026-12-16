@@ -14,28 +14,36 @@ export class Service {
     public tenant: string,
     public requestId: string,
   ) {}
-  require(kind: Kind, id: string) {
-    const row = this.repo.get(this.tenant, kind, id);
+  async require(kind: Kind, id: string) {
+    const row = await this.repo.get(this.tenant, kind, id);
     if (!row) throw new Fault(404, "Record unavailable");
     return row;
   }
   write(kind: Kind, input: unknown, id?: string, remove = false) {
-    return this.repo.transaction(() => this.mutate(kind, input, id, remove));
+    return this.repo.transaction((repo) =>
+      new Service(repo, this.tenant, this.requestId).mutate(
+        kind,
+        input,
+        id,
+        remove,
+      ),
+    );
   }
-  private mutate(
+  private async mutate(
     kind: Kind,
     input: unknown,
     id: string | undefined,
     remove: boolean,
   ) {
-    const old = id ? this.require(kind, id) : undefined;
+    const old = id ? await this.require(kind, id) : undefined;
     if (
       !old &&
       kind === "organizations" &&
-      this.repo.get(this.tenant, kind, this.tenant)
+      (await this.repo.get(this.tenant, kind, this.tenant))
     )
       throw new Fault(409, "Organization exists");
-    if (kind !== "organizations") this.require("organizations", this.tenant);
+    if (kind !== "organizations")
+      await this.require("organizations", this.tenant);
     let fields = input;
     if (old) {
       const { version, ...patch } = z
@@ -57,7 +65,7 @@ export class Service {
           milestones: [["tasks", "milestoneId"]],
         };
         for (const [child, key] of dependencies[kind] ?? []) {
-          if (this.repo.references(this.tenant, child, key, old.id))
+          if (await this.repo.references(this.tenant, child, key, old.id))
             throw new Fault(409, "Dependent records exist");
         }
       } else if (
@@ -74,12 +82,12 @@ export class Service {
     };
     for (const [key, parent] of Object.entries(links)) {
       if (row[key]) {
-        const ref = this.require(parent, String(row[key]));
+        const ref = await this.require(parent, String(row[key]));
         if (key === "milestoneId" && ref.projectId !== row.projectId)
           throw new Fault(400, "Milestone belongs to another project");
       }
     }
-    this.repo.save(this.tenant, kind, row, this.requestId, remove);
+    await this.repo.save(this.tenant, kind, row, this.requestId, remove);
     return row;
   }
 }

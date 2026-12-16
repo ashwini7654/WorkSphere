@@ -1,18 +1,25 @@
-import { it, expect, afterEach } from "vitest";
+import { connect, migrate } from "./src/database.js";
+import { it, expect, afterAll } from "vitest";
 import request from "supertest";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { Repository } from "./src/repository.js";
 import { app } from "./src/routes.js";
 import { compatible, type Provider } from "./src/ai.js";
-const tenant = randomUUID();
-const dbs: Repository[] = [];
-afterEach(() => {
-  for (const db of dbs.splice(0)) db.db.close();
-});
+if (
+  process.env.NATIVE_PG === "true" &&
+  !process.env.TEST_DATABASE_URL?.endsWith("/worksphere_test")
+) {
+  throw Error("Native tests require a dedicated worksphere_test database");
+}
+const db = await connect(
+  process.env.NATIVE_PG === "true" ? process.env.TEST_DATABASE_URL : undefined,
+);
+await migrate(db);
+afterAll(() => db.close());
 async function setup(provider?: Provider) {
-  const repo = new Repository();
-  dbs.push(repo);
+  const tenant = randomUUID();
+  const repo = new Repository(db, randomUUID());
   const api = request(
     app(
       repo,
@@ -50,7 +57,7 @@ async function setup(provider?: Provider) {
     projectId,
     milestoneId: milestone.id,
   });
-  return { repo, api, call, add, projectId, task };
+  return { tenant, repo, api, call, add, projectId, task };
 }
 it("supports linked records, filtering, updates, deletion and activity", async () => {
   const { call, add, task, projectId } = await setup();
@@ -140,7 +147,7 @@ it("sends scoped tasks over HTTP and logs metadata only", async () => {
   try {
     const addr = server.address();
     if (!addr || typeof addr === "string") throw Error();
-    const { repo, call, projectId, task } = await setup(
+    const { tenant, repo, call, projectId, task } = await setup(
       compatible("http://127.0.0.1:" + addr.port + "/v1", "fixture"),
     );
     const r = await call("post", "ai/project-summary", { projectId }).expect(
@@ -149,10 +156,84 @@ it("sends scoped tasks over HTTP and logs metadata only", async () => {
     expect(r.body.data.sources).toEqual([task.id]);
     expect(payload).toContain("Review copy");
     expect(payload).not.toContain(tenant);
-    const logs = repo.rows(tenant, "ai_requests");
+    const logs = await repo.rows(tenant, "ai_requests");
     expect(logs[0].outcome).toBe("success");
     expect(JSON.stringify(logs)).not.toContain("Review copy");
   } finally {
     server.close();
+  }
+});
+it("reindexes task edits and enforces scope, revocation, retention and deletion", async () => {
+  const { repo, tenant, task, call, projectId } = await setup();
+  const find = async (text = "Review") =>
+    (await call("post", "ai/search", { projectId, text }).expect(200)).body
+      .data;
+  expect(await find()).toHaveLength(1);
+  await call("post", "ai/search", { projectId, text: " " }).expect(400);
+  await call("patch", "tasks/" + task.id, {
+    version: 1,
+    title: "Orchid planning",
+  }).expect(200);
+  expect(await find()).toEqual([]);
+  expect(await find("Orchid")).toHaveLength(1);
+  const update = async (sql: string) =>
+    db.query(sql + " WHERE tenant=$1", [tenant]);
+  await update("UPDATE memberships SET role='member'");
+  expect(await find("Orchid")).toEqual([]);
+  await update("UPDATE documents SET scope='workspace'");
+  expect(await find("Orchid")).toHaveLength(1);
+  await update("UPDATE memberships SET revoked_at=now()");
+  expect(await find("Orchid")).toEqual([]);
+  await call("post", "ai/project-summary", { projectId }).expect(404);
+  await update("UPDATE memberships SET revoked_at=NULL");
+  await update("UPDATE documents SET revoked_at=now()");
+  expect(await find("Orchid")).toEqual([]);
+  await update("UPDATE documents SET revoked_at=NULL,expires_at=now()");
+  expect(await find("Orchid")).toEqual([]);
+  await call("delete", "tasks/" + task.id, { version: 2 }).expect(200);
+  expect(
+    (await db.query("SELECT 1 FROM chunks WHERE tenant=$1", [tenant])).rows,
+  ).toEqual([]);
+  repo.enabled = false;
+  await call("post", "ai/search", { projectId, text: "Review" }).expect(503);
+  await call("get", "tasks").expect(200);
+});
+it("blocks cross-tenant references and resolves competing writes", async () => {
+  const { call, task, projectId } = await setup();
+  const other = await setup();
+  await other
+    .call("post", "ai/search", { projectId, text: "Review" })
+    .expect(404);
+  await expect(
+    db.query("INSERT INTO attachments VALUES($1,$2,$3,$4)", [
+      other.tenant,
+      randomUUID(),
+      task.id,
+      "test",
+    ]),
+  ).rejects.toMatchObject({ code: "23503" });
+  const results = await Promise.all(
+    ["alpha", "bravo"].map((title) =>
+      call("patch", "tasks/" + task.id, { title, version: 1 }),
+    ),
+  );
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+});
+it("keeps task updates and excludes stale chunks when indexing fails", async () => {
+  const { call, task, projectId } = await setup();
+  await db.query(
+    "ALTER TABLE chunks ADD CONSTRAINT fixture_failure CHECK(content <> 'fixture_failure')",
+  );
+  try {
+    await call("patch", "tasks/" + task.id, {
+      version: 1,
+      title: "fixture_failure",
+    }).expect(200);
+    expect(
+      (await call("post", "ai/search", { projectId, text: "Review" })).body
+        .data,
+    ).toEqual([]);
+  } finally {
+    await db.query("ALTER TABLE chunks DROP CONSTRAINT fixture_failure");
   }
 });

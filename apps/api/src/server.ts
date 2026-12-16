@@ -1,3 +1,4 @@
+import { connect, migrate } from "./database.js";
 import { app } from "./routes.js";
 import { Repository } from "./repository.js";
 import { compatible } from "./ai.js";
@@ -6,7 +7,14 @@ const env = process.env;
 const key = env.API_TOKEN;
 if (!key || key.length < 32 || /\s/.test(key))
   throw Error("Set a random API_TOKEN of at least 32 characters");
-const repo = new Repository("worksphere.sqlite");
+if (!env.DATABASE_URL) throw Error("Set DATABASE_URL");
+const db = await connect(env.DATABASE_URL);
+await migrate(db);
+const repo = new Repository(
+  db,
+  z.uuid().parse(env.USER_ID ?? "00000000-0000-4000-8000-000000000002"),
+  env.DISABLE_SEARCH !== "true",
+);
 const provider =
   env.AI_BASE_URL && env.AI_MODEL
     ? compatible(env.AI_BASE_URL, env.AI_MODEL, env.AI_KEY)

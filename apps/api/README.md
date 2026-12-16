@@ -1,6 +1,6 @@
 # Phase 2 — Core API
 
-Use Node 24+ and npm from the repository root. Run `npm ci` and then in PowerShell use a fresh local credential for the server. Keep this terminal open.
+First complete the [Phase 3 database setup](PHASE3.md). Use Node 24+ and npm from the repository root. Run `npm ci` and then in PowerShell use a fresh local credential for the server. Keep this terminal open.
 
 ```powershell
 $env:API_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('hex')"
@@ -39,7 +39,7 @@ Public GET /health and /ready. Use Bearer authentication under /api/v1. Collecti
 
 Use limit (1–100), offset, projectId for tasks or milestones, and taskId for comments. Newest records appear first. Responses wrap results in data. Errors contain error and requestId. Every response includes X-Request-ID. Invalid input returns 400, missing credentials 401, unknown or inaccessible records 404 and stale versions or linked deletions 409.
 
-Routes bind middleware and controllers to a tenant-scoped service. Zod checks input. SQLite stores records and metadata in apps/api/worksphere.sqlite. A write lock covers version checks, mutation and activity insertion. Activity captures the operation and version, without full snapshots.
+Routes bind middleware and controllers to a tenant-scoped service. Zod checks input. PostgreSQL stores records and metadata. A write lock covers version checks, mutation and activity insertion. Activity captures the operation and version, without full snapshots.
 
 ## Project summaries
 
@@ -49,7 +49,7 @@ The output budget is 200 tokens. Requests time out after five seconds per attemp
 
 ## Scope and verification
 
-Local development only. One server token maps to one organization (optional ORG_ID UUID). The token grants full workspace access. Phase 3 replaces SQLite with PostgreSQL. User authentication and role permissions belong to Phase 4. Invitations are records only. The Phase 1 demo still uses its own sessions and data.
+Local development only. One server token maps to one organization (optional ORG_ID UUID). The token grants full workspace access. See Phase 3 for retrieval permissions. User authentication and role permissions belong to Phase 4. Invitations are records only. The Phase 1 demo still uses its own sessions and data.
 
 Local run on Node 26.15.0, 2026-12-16
 
@@ -60,4 +60,5 @@ npm test            api 6 passed (6), web 6 passed (6)
 ```
 
 Run npm test -w api to repeat the Supertest suite. It covers linked writes, conflicts, activity, filtering, tenant isolation, validation, disabled AI, retry limits, invalid output and an HTTP provider fixture. Live model quality has not been evaluated.
+
 
