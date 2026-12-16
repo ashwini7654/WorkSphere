@@ -65,3 +65,20 @@ Development migration ledger                  1, 2, 3, 4, 5 after two runs
 ```
 
 Coverage includes retries after provider errors, concurrent sends, stale and modified webhook signatures, duplicate receipts, cross-tenant reads, failed upload recovery, integrity failures, unauthorized tools, rejected extra arguments, draft replay and cancellation.
+
+## Live checks after the Gmail switch
+
+On 2026-12-16 the shared Gmail SMTP transport authenticated over TLS without sending an external message. A loopback SMTP fixture verified submission, duplicate suppression and handling of a lost acknowledgment. Migration 006 was applied to the development and test databases.
+
+The opt-in live S3 test passed against the private Mumbai bucket. It uses an isolated local database with a synthetic account, submits 1 KiB of random bytes through the authenticated attachment route, checks SHA-256 and downloaded bytes, and deletes only the test attachment. It verifies both the API and S3 HeadObject return 404 afterward. Versioned buckets are excluded to avoid retaining object versions. The test requires the normal object permissions plus GetBucketVersioning and enough bucket access to distinguish missing objects.
+
+To repeat from the repository root with the configured AWS credentials, run in PowerShell
+
+```powershell
+Push-Location apps/api
+$env:LIVE_S3 = "true"
+try { node --env-file=.env ../../node_modules/vitest/vitest.mjs run -t "live S3 attachment lifecycle" }
+finally { Remove-Item Env:LIVE_S3; Pop-Location }
+```
+
+The default suite skips the live test. The read-only verify:integrations command remains available.

@@ -976,3 +976,67 @@ it("delivers one confirmed Gmail invitation and blocks ambiguous SMTP replay", a
     server.close();
   }
 });
+
+import {
+  GetBucketVersioningCommand,
+  HeadObjectCommand,
+} from "@aws-sdk/client-s3";
+import { createHash, randomBytes } from "node:crypto";
+
+it.runIf(process.env.LIVE_S3 === "true")(
+  "live S3 attachment lifecycle",
+  async () => {
+    const { S3_BUCKET: Bucket, AWS_REGION: region, S3_ENDPOINT } = process.env;
+    if (
+      !Bucket?.startsWith("worksphere-attachments-") ||
+      !region ||
+      S3_ENDPOINT
+    )
+      throw Error("Expected a WorkSphere AWS bucket");
+    const client = new S3Client({ region, maxAttempts: 2 });
+    try {
+      const versioning = await client.send(
+        new GetBucketVersioningCommand({ Bucket }),
+      );
+      if (versioning.Status)
+        throw Error("Use a non-versioned test bucket for complete cleanup");
+      const { api, tokens, task, tenant } = await setup(undefined, {
+        store: storage(client, Bucket),
+      });
+      const auth = { Authorization: "Bearer " + tokens.accessToken };
+      const id = randomUUID(),
+        path = "/api/v1/tasks/" + task.id + "/attachments/" + id;
+      const data = randomBytes(1024);
+      let key: string | undefined;
+      try {
+        const uploaded = await api
+          .put(path)
+          .set(auth)
+          .type("application/octet-stream")
+          .send(data)
+          .expect(200);
+        key = (
+          await db.query(
+            "SELECT object_key FROM attachments WHERE tenant=$1 AND id=$2",
+            [tenant, id],
+          )
+        ).rows[0].object_key;
+        expect(key?.startsWith(tenant + "/" + task.id + "/")).toBe(true);
+        expect(uploaded.body.data.sha256).toBe(
+          createHash("sha256").update(data).digest("hex"),
+        );
+        const downloaded = await api.get(path).set(auth).expect(200);
+        expect(downloaded.body.equals(data)).toBe(true);
+      } finally {
+        await api.delete(path).set(auth).expect(204);
+      }
+      await api.get(path).set(auth).expect(404);
+      await expect(
+        client.send(new HeadObjectCommand({ Bucket, Key: key })),
+      ).rejects.toMatchObject({ $metadata: { httpStatusCode: 404 } });
+    } finally {
+      client.destroy();
+    }
+  },
+  45000,
+);
