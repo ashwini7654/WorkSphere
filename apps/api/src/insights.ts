@@ -41,7 +41,11 @@ async function invoke(path: string, payload: object) {
     const target = new URL("/v1/" + path, base);
     if (
       target.protocol !== "https:" &&
-      !(target.protocol === "http:" && target.hostname === "127.0.0.1")
+      !(target.protocol === "http:" && target.hostname === "127.0.0.1") &&
+      !(
+        process.env.INTERNAL_ANALYTICS === "true" &&
+        target.origin === "http://analytics:8100"
+      )
     )
       throw Error();
     const response = await fetch(target, {

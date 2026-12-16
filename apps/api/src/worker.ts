@@ -1,4 +1,5 @@
 import { connect, migrate } from "./database.js";
+import { writeFile } from "node:fs/promises";
 import { queues, schedule } from "./jobs.js";
 import { setTimeout as delay } from "node:timers/promises";
 const { DATABASE_URL, REDIS_URL } = process.env;
@@ -21,6 +22,10 @@ try {
         next = Date.now() + 60000;
       }
       await jobs.dispatch();
+      if (process.env.WORKER_HEARTBEAT && jobs.worker.isRunning()) {
+        await jobs.queue.getWaitingCount();
+        await writeFile(process.env.WORKER_HEARTBEAT, String(Date.now()));
+      }
     } catch {
       console.warn("Dispatch failed, retrying");
     }

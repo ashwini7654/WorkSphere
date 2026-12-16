@@ -55,3 +55,7 @@ See the [worker and event guide](apps/api/PHASE7.md) for Redis setup, streaming,
 ## Phase 8 — Third-party integrations
 
 See the [integration guide](apps/api/PHASE8.md) for invitation delivery, signed webhooks, task attachments and controlled AI tools.
+
+## Phase 9 — Docker and environments
+
+Use the [Compose guide](infra/PHASE9.md) to start all six services, run the AI smoke test and switch environments.

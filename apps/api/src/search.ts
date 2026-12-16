@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { Query } from "./database.js";
-const model = "token-hash-v1";
+const model = process.env.EMBEDDING_MODEL ?? "token-hash-v1";
+export const retrievalEnabled =
+  process.env.DISABLE_SEARCH !== "true" &&
+  model === "token-hash-v1" &&
+  (process.env.VECTOR_STORE ?? "postgres-array") === "postgres-array";
 function embed(text: string) {
   const v = Array(256).fill(0);
   for (const word of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [text])

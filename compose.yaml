@@ -1,0 +1,139 @@
+name: worksphere-${STAGE:-local}
+
+x-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  mem_limit: 512m
+  cpus: 1
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+
+x-health: &health
+  interval: 10s
+  timeout: 5s
+  start_period: 15s
+  retries: 5
+
+x-database: &database
+  DATABASE_URL: postgresql://workspace:${DB_PASSWORD:?generate local credentials}@postgres:5432/worksphere
+  DISABLE_AI: ${DISABLE_AI:-false}
+
+services:
+  postgres:
+    <<: *runtime
+    image: postgres:17-bookworm
+    user: postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRES_DB: worksphere
+      DB_PASSWORD: ${DB_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/init.sql:/docker-entrypoint-initdb.d/01-role.sql:ro
+    networks: [data]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "workspace", "-d", "worksphere"]
+
+  redis:
+    <<: *runtime
+    image: redis:7.4-bookworm
+    user: redis
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+    command: ["sh","-ec","umask 077; echo requirepass $$REDISCLI_AUTH > /tmp/private.conf; exec redis-server /tmp/private.conf --appendonly yes --maxmemory 320mb --maxmemory-policy noeviction"]
+    volumes: [redisdata:/data]
+    networks: [queue]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL","redis-cli ping | grep -q PONG"]
+
+  analytics:
+    <<: *runtime
+    build: {context: ., target: analytics}
+    environment:
+      ANALYTICS_SECRET: ${ANALYTICS_SECRET:?required}
+      DISABLE_AI: ${DISABLE_AI:-false}
+      RANKER_MODEL: ${RANKER_MODEL:-}
+      RANKER_URL: ${RANKER_URL:-}
+      RANKER_KEY: ${RANKER_KEY:-}
+    networks: [services, model]
+    healthcheck:
+      <<: *health
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/ready',timeout=3)"]
+
+  api:
+    <<: *runtime
+    image: worksphere-${STAGE:-local}-api:phase9
+    build: {context: ., target: api}
+    environment:
+      <<: *database
+      API_BIND: 0.0.0.0
+      JWT_SECRET: ${JWT_SECRET:?required}
+      ANALYTICS_SECRET: ${ANALYTICS_SECRET:?required}
+      ANALYTICS_URL: http://analytics:8100
+      INTERNAL_ANALYTICS: "true"
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_KEY: ${AI_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-token-hash-v1}
+      VECTOR_STORE: ${VECTOR_STORE:-postgres-array}
+      DISABLE_SEARCH: ${DISABLE_SEARCH:-false}
+      GMAIL_SMTP: ${GMAIL_SMTP:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    ports: ["127.0.0.1:${API_PORT:-4100}:4000"]
+    networks: [gateway, data, services]
+    depends_on:
+      postgres: {condition: service_healthy}
+      analytics: {condition: service_started}
+    healthcheck:
+      <<: *health
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:4000/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  worker:
+    <<: *runtime
+    image: worksphere-${STAGE:-local}-api:phase9
+    pull_policy: never
+    command: ["node","dist/worker.js"]
+    environment:
+      <<: *database
+      REDIS_URL: redis://:${REDIS_PASSWORD:?required}@redis:6379
+      WORKER_HEARTBEAT: /tmp/heartbeat
+    networks: [data, queue]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      api: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD","node","-e","const age=Date.now()-Number(require('fs').readFileSync('/tmp/heartbeat'));process.exit(age<30000?0:1)"]
+
+  web:
+    <<: *runtime
+    image: worksphere-${STAGE:-local}-web:phase9
+    build: {context: ., target: web}
+    environment:
+      WORKSPHERE_DEMO: ${WORKSPHERE_DEMO:-false}
+      DISABLE_ASSISTANT: ${DISABLE_AI:-false}
+    ports: ["127.0.0.1:${WEB_PORT:-3100}:3000"]
+    networks: [gateway]
+    healthcheck:
+      <<: *health
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1))"]
+
+networks:
+  gateway: {}
+  model: {}
+  data: {internal: true}
+  queue: {internal: true}
+  services: {internal: true}
+volumes:
+  pgdata: {}
+  redisdata: {}
