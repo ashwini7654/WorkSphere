@@ -1,28 +1,30 @@
-# Phase 2 — Core API
+# WorkSphere API
 
-First complete the [Phase 3 database setup](PHASE3.md). Use Node 24+ and npm from the repository root. Run `npm ci` and then in PowerShell use a fresh local credential for the server. Keep this terminal open.
+Use Node 24+, npm ci from the repository root and the [database guide](PHASE3.md). Set JWT_SECRET in apps/api/.env to a private random value. Generate one locally with `node -p "require('crypto').randomBytes(48).toString('hex')"`. Keep the same value across restarts. Run npm run dev:api. Startup applies both migrations. Use HTTPS outside loopback.
 
-```powershell
-$env:API_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('hex')"
+## Phase 4 walkthrough
 
-$job = Start-Job -WorkingDirectory $PWD.Path -ArgumentList $env:API_TOKEN -ScriptBlock { param($token) $env:API_TOKEN=$token; npm.cmd run dev:api }
-```
-
-In the same PowerShell 7 terminal, wait for startup and check with `Receive-Job $job -Keep`. Use synthetic data. Stop with `Stop-Job $job`.
+Use a second PowerShell terminal. This creates a synthetic organization and account. Store the returned tenant ID and credentials securely if you need to log in again.
 
 ```powershell
-$headers = @{Authorization="Bearer $env:API_TOKEN"}
-
 $base = "http://127.0.0.1:4000/api/v1"
-function Add-WorkspaceRecord($resource, $fields) {
-  (Invoke-RestMethod "$base/$resource" -Headers $headers -Method Post -ContentType application/json -Body ($fields | ConvertTo-Json)).data
+function Invoke-WorkspacePost($path, $fields, $headers = @{}) {
+  (Invoke-RestMethod "$base/$path" -Headers $headers -Method Post -ContentType application/json -Body ($fields | ConvertTo-Json)).data
 }
-# Only on first run for this organization
-Add-WorkspaceRecord organizations @{name="Northstar"}
-$project = Add-WorkspaceRecord projects @{name="Website"}
-Add-WorkspaceRecord tasks @{title="Review copy";projectId=$project.id}
-Invoke-RestMethod "$base/activity" -Headers $headers
+$credentials = @{email="$(New-Guid)@example.org"; password="$(New-Guid)"}
+$account = Invoke-WorkspacePost auth/register ($credentials + @{name="Northstar"})
+$session = Invoke-WorkspacePost auth/login ($credentials + @{tenant=$account.tenant})
+$headers = @{Authorization="Bearer $($session.accessToken)"}
+Invoke-RestMethod "$base/auth/me" -Headers $headers
+$project = Invoke-WorkspacePost projects @{name="Website"} $headers
+Invoke-WorkspacePost tasks @{title="Review copy";projectId=$project.id} $headers
+Invoke-WorkspacePost ai/search @{projectId=$project.id;text="Review"} $headers
+$session = Invoke-WorkspacePost auth/refresh @{refreshToken=$session.refreshToken}
+$headers = @{Authorization="Bearer $($session.accessToken)"}
+Invoke-RestMethod "$base/auth/logout" -Method Post -Headers $headers
 ```
+
+See the [access policy, AI threat model and test evidence](PHASE4.md).
 
 ## HTTP contract
 
@@ -43,22 +45,6 @@ Routes bind middleware and controllers to a tenant-scoped service. Zod checks in
 
 ## Project summaries
 
-Set AI_BASE_URL (OpenAI-compatible base including /v1), AI_MODEL and optionally AI_KEY on the server before starting. Only use an approved provider with synthetic data. POST /api/v1/ai/project-summary with a projectId sends the latest 20 task titles and completion flags to the provider. The response includes a generated summary, source IDs and prompt version status-v1. Verify generated claims against the tasks. The prompt and provider adapter live in src/ai.ts.
+Set AI_BASE_URL (OpenAI-compatible base including /v1), AI_MODEL and optionally AI_KEY on the server before starting. Only use an approved provider with synthetic data. POST /api/v1/ai/project-summary with a projectId sends the latest 20 authorized task titles and completion flags to the provider. The response includes a generated summary, source IDs and prompt version status-v2. Verify generated claims against the tasks. The prompt and provider adapter live in src/ai.ts.
 
 The output budget is 200 tokens. Requests time out after five seconds per attempt with at most three attempts and 100/200 ms retry delays. Invalid output or provider failure returns 502. Missing configuration returns 503 without disabling CRUD. The ai_requests records store request ID, timestamp, model, prompt version, duration, attempts and outcome. No prompt text or answers are logged.
-
-## Scope and verification
-
-Local development only. One server token maps to one organization (optional ORG_ID UUID). The token grants full workspace access. See Phase 3 for retrieval permissions. User authentication and role permissions belong to Phase 4. Invitations are records only. The Phase 1 demo still uses its own sessions and data.
-
-Local run on Node 26.15.0, 2026-12-16
-
-```text
-npm run build       api tsc and web next build passed
-npm run typecheck   both workspaces passed
-npm test            api 6 passed (6), web 6 passed (6)
-```
-
-Run npm test -w api to repeat the Supertest suite. It covers linked writes, conflicts, activity, filtering, tenant isolation, validation, disabled AI, retry limits, invalid output and an HTTP provider fixture. Live model quality has not been evaluated.
-
-

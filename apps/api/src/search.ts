@@ -47,7 +47,7 @@ export async function summaryTasks(
 ) {
   return (
     await db.query(
-      `SELECT s.id,s.title,s.done FROM documents d JOIN tasks s ON s.tenant=d.tenant AND s.id=d.task_id
+      `SELECT s.id,s.title,s.done,s.version FROM documents d JOIN tasks s ON s.tenant=d.tenant AND s.id=d.task_id
  ${policy} AND s."projectId"=$3 ORDER BY s.seq DESC LIMIT 20`,
       [t, user, project],
     )

@@ -39,21 +39,24 @@ export async function connect(url?: string, dir?: string): Promise<Database> {
   };
 }
 export async function migrate(db: Database) {
-  const sql = await readFile(
-    new URL("../migrations/001.sql", import.meta.url),
-    "utf8",
-  );
-  await db.transaction(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock(40103)");
-    await tx.query(
-      "CREATE TABLE IF NOT EXISTS migrations(version integer PRIMARY KEY)",
+  for (const version of [1, 2]) {
+    const sql = await readFile(
+      new URL(`../migrations/00${version}.sql`, import.meta.url),
+      "utf8",
     );
-    if (
-      (await tx.query("SELECT 1 FROM migrations WHERE version=1")).rows.length
-    )
-      return;
-    for (const statement of sql.split(";"))
-      if (statement.trim()) await tx.query(statement);
-    await tx.query("INSERT INTO migrations VALUES(1)");
-  });
+    await db.transaction(async (tx) => {
+      await tx.query("SELECT pg_advisory_xact_lock(40103)");
+      await tx.query(
+        "CREATE TABLE IF NOT EXISTS migrations(version integer PRIMARY KEY)",
+      );
+      if (
+        (await tx.query("SELECT 1 FROM migrations WHERE version=$1", [version]))
+          .rows.length
+      )
+        return;
+      for (const statement of sql.split(";"))
+        if (statement.trim()) await tx.query(statement);
+      await tx.query("INSERT INTO migrations VALUES($1)", [version]);
+    });
+  }
 }

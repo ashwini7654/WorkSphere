@@ -35,3 +35,7 @@ See the [API guide](apps/api/README.md) for setup, endpoints, project summaries 
 ## Phase 3 — PostgreSQL and retrieval
 
 Start with the [database setup and verification guide](apps/api/PHASE3.md).
+
+## Phase 4 — Authentication and authorization
+
+Use the [login walkthrough](apps/api/README.md) and [permission guide](apps/api/PHASE4.md) for the API.

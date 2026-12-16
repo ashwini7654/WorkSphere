@@ -1,17 +1,14 @@
+import { authentication, permission, limiter } from "./auth.js";
 import { search } from "./search.js";
 import { z } from "zod";
 import express, { type RequestHandler } from "express";
-import { identify, authorize, errors } from "./middleware.js";
+import { identify, errors } from "./middleware.js";
 import { collection, item, summary } from "./controllers.js";
 import { Service } from "./service.js";
 import { Fault, kinds } from "./validation.js";
-import type { Repository } from "./repository.js";
+import { Repository } from "./repository.js";
 import type { Provider } from "./ai.js";
-export function app(
-  repo: Repository,
-  keys: Map<string, string>,
-  provider?: Provider,
-) {
+export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
   const api = express(),
     router = express.Router();
   api.disable("x-powered-by");
@@ -23,18 +20,74 @@ export function app(
     await repo.db.query("SELECT 1");
     res.json({ status: "ready" });
   });
-  api.use("/api/v1", authorize(keys), express.json({ limit: "16kb" }), router);
+  const auth = authentication(repo.db, key);
+  api.use("/api/v1", express.json({ limit: "16kb" }));
+  api.use("/api/v1/auth", auth.router);
+  api.use("/api/v1", auth.authorize, router);
+  router.post("/auth/logout", async (_, res) => {
+    await repo.db.query("UPDATE sessions SET revoked_at=now() WHERE id=$1", [
+      res.locals.session,
+    ]);
+    res.sendStatus(204);
+  });
+  router.get("/auth/me", (_, res) => {
+    const { user, tenant, role } = res.locals;
+    res.json({ data: { user, tenant, role } });
+  });
+  router.use("/ai", limiter(20), (_, res, next) => {
+    if (process.env.DISABLE_AI === "true") throw new Fault(503, "AI disabled");
+    next();
+  });
+
   function bind(handler: ReturnType<typeof collection>): RequestHandler {
     return async (req, res, next) => {
       await handler(
-        new Service(repo, res.locals.tenant, res.locals.requestId),
+        new Service(
+          new Repository(repo.db, res.locals.user, repo.enabled),
+          res.locals.tenant,
+          res.locals.requestId,
+        ),
         req,
         res,
         next,
       );
     };
   }
+  router.post("/memberships", permission("memberships"), async (req, res) => {
+    const { userId, role } = z
+      .strictObject({
+        userId: z.uuid(),
+        role: z.enum(["manager", "member", "auditor"]),
+      })
+      .parse(req.body);
+    await repo.db.query(
+      "INSERT INTO memberships(tenant,user_id,role) VALUES($1,$2,$3)",
+      [res.locals.tenant, userId, role],
+    );
+    res.status(201).json({ data: { userId, role } });
+  });
+  router.delete(
+    "/memberships/:id",
+    permission("memberships"),
+    async (req, res) => {
+      const args = [res.locals.tenant, z.uuid().parse(req.params.id)];
+      await repo.db.transaction(async (tx) => {
+        const updated = await tx.query(
+          "UPDATE memberships SET revoked_at=now() WHERE tenant=$1 AND user_id=$2 AND role<>'owner' AND revoked_at IS NULL RETURNING user_id",
+          args,
+        );
+        if (!updated.rows.length)
+          throw new Fault(404, "Membership unavailable");
+        await tx.query(
+          "UPDATE sessions SET revoked_at=now() WHERE tenant=$1 AND user_id=$2",
+          args,
+        );
+      });
+      res.sendStatus(204);
+    },
+  );
   for (const kind of kinds) {
+    router.use("/" + kind, permission(kind));
     const handle = bind(item(kind));
     router
       .route("/" + kind)
@@ -47,7 +100,11 @@ export function app(
     if (kind !== "organizations") route.delete(handle);
   }
   router.get("/activity", bind(collection("activity")));
-  router.post("/ai/project-summary", bind(summary(provider)));
+  router.post(
+    "/ai/project-summary",
+    permission("summary"),
+    bind(summary(provider)),
+  );
   router.post(
     "/ai/search",
     bind(async (s, req, res) => {
@@ -60,8 +117,18 @@ export function app(
         .parse(req.body);
       await s.require("projects", projectId);
       res.json({
-        data: await search(repo.db, s.tenant, repo.user, text, projectId),
+        data: await search(repo.db, s.tenant, s.repo.user, text, projectId),
       });
+    }),
+  );
+  router.post(
+    "/ai/approve",
+    permission("approve"),
+    bind(async (s, req, res) => {
+      const { proposalId } = z
+        .strictObject({ proposalId: z.uuid(), confirm: z.literal(true) })
+        .parse(req.body);
+      res.json({ data: await s.approve(proposalId) });
     }),
   );
   api.use(() => {

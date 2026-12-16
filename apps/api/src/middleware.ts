@@ -10,15 +10,6 @@ export const identify: RequestHandler = (_, res, next) => {
   });
   next();
 };
-export function authorize(keys: Map<string, string>): RequestHandler {
-  return (req, res, next) => {
-    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-    const tenant = token && keys.get(token);
-    if (!tenant) throw new Fault(401, "Authentication required");
-    res.locals.tenant = tenant;
-    next();
-  };
-}
 export const errors: ErrorRequestHandler = (err, req, res, next) => {
   const fault = ["23505", "23503"].includes(err.code)
     ? new Fault(409, "Database constraint conflict")

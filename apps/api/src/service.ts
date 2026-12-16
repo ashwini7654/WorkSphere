@@ -29,6 +29,18 @@ export class Service {
       ),
     );
   }
+  async approve(id: string) {
+    return this.repo.transaction(async (repo) => {
+      const p = await repo.claim(this.tenant, id);
+      if (!p) throw new Fault(409, "Proposal unavailable");
+      return new Service(repo, this.tenant, this.requestId).mutate(
+        "tasks",
+        { version: p.version, done: true },
+        p.task_id,
+        false,
+      );
+    });
+  }
   private async mutate(
     kind: Kind,
     input: unknown,

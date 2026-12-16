@@ -71,6 +71,18 @@ export class Repository {
       values,
     );
   }
+  async claim(t: string, id: string) {
+    return (
+      await this.q.query(
+        `UPDATE proposals p SET approved_by=$3,approved_at=now()
+ WHERE p.id=$1 AND tenant=$2 AND approved_at IS NULL AND requested_by=$3 AND created_at>now()-interval '15 minutes'
+ AND EXISTS(SELECT 1 FROM documents d JOIN memberships m USING(tenant)
+ WHERE d.tenant=p.tenant AND d.task_id=p.task_id AND d.revoked_at IS NULL AND d.expires_at>now()
+ AND m.user_id=$3 AND m.revoked_at IS NULL AND m.role IN ('manager','owner')) RETURNING task_id,version`,
+        [id, t, this.user],
+      )
+    ).rows[0];
+  }
   async save(t: string, k: Kind, row: Row, requestId: string, remove = false) {
     if (remove)
       await this.q.query("DELETE FROM " + k + " WHERE tenant=$1 AND id=$2", [
@@ -91,10 +103,6 @@ export class Repository {
       );
     if (k === "organizations" && row.version === 1) {
       await this.q.query(
-        "INSERT INTO users VALUES($1,$2) ON CONFLICT(id) DO NOTHING",
-        [this.user, this.user + "@example.invalid"],
-      );
-      await this.q.query(
         "INSERT INTO memberships(tenant,user_id,role) VALUES($1,$2,'owner')",
         [t, this.user],
       );
@@ -110,6 +118,7 @@ export class Repository {
       await this.q.query("RELEASE SAVEPOINT indexing");
     }
     await this.log(t, "activity", {
+      actor: this.user,
       requestId,
       kind: k,
       recordId: row.id,
