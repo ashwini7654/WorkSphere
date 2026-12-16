@@ -6,9 +6,10 @@
   ],
   "scripts": {
     "dev": "npm run dev -w web",
-    "build": "npm run build -w web",
-    "test": "npm test -w web",
+    "build": "npm run build --workspaces",
+    "test": "npm test --workspaces",
     "lint": "npm run lint -w web",
-    "typecheck": "npm run typecheck -w web"
+    "typecheck": "npm run typecheck --workspaces",
+    "dev:api": "npm run dev -w api"
   }
 }

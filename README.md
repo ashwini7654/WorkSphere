@@ -27,3 +27,7 @@ Run npm test, npm run lint, npm run typecheck and npm run build from the root. P
 - ESLint, TypeScript and Next production build passed.
 - HTTP smoke check against next start verified project manager sign-in, dashboard heading and seeded task.
 - Browser accessibility, responsive layouts and end-to-end interaction tests remain unverified.
+
+## Phase 2 — Express API
+
+See the [API guide](apps/api/README.md) for setup, endpoints, project summaries and test results.
