@@ -1,3 +1,4 @@
+import { exportActivity } from "./export.js";
 import { authentication, permission, limiter } from "./auth.js";
 import { search } from "./search.js";
 import { z } from "zod";
@@ -24,6 +25,7 @@ export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
   api.use("/api/v1", express.json({ limit: "16kb" }));
   api.use("/api/v1/auth", auth.router);
   api.use("/api/v1", auth.authorize, router);
+  router.get("/exports/activity", exportActivity(repo.db, repo.enabled));
   router.post("/auth/logout", async (_, res) => {
     await repo.db.query("UPDATE sessions SET revoked_at=now() WHERE id=$1", [
       res.locals.session,

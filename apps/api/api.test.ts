@@ -299,6 +299,7 @@ it("limits auditors and immediately revokes their access", async () => {
       .expect(200)
   ).body.data.accessToken;
   await call("get", "tasks", undefined, key).expect(200);
+  await call("get", "exports/activity", undefined, key).expect(403);
   await call(
     "patch",
     "tasks/" + task.id,
@@ -387,4 +388,33 @@ it("rejects stale proposals and preserves the newer edit", async () => {
       ])
     ).rows[0].approved_by,
   ).toBeNull();
+});
+it("exports tenant activity with only approved task content", async () => {
+  const { api, call, projectId, task, tenant, register } = await setup();
+  await api.get("/api/v1/exports/activity").expect(401);
+  const other = await register();
+  expect(
+    (
+      await call(
+        "get",
+        "exports/activity",
+        undefined,
+        other.tokens.accessToken,
+      ).expect(200)
+    ).text,
+  ).toBe("");
+  const read = async () =>
+    JSON.parse((await call("get", "exports/activity").expect(200)).text);
+  expect(await read()).toMatchObject({
+    tenant,
+    task: task.id,
+    project: projectId,
+    title: "Review copy",
+    due: "2027-01-01",
+    done: false,
+  });
+  await db.query("UPDATE documents SET revoked_at=now() WHERE tenant=$1", [
+    tenant,
+  ]);
+  expect((await read()).title).toBeNull();
 });

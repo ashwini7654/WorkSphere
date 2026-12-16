@@ -39,3 +39,7 @@ Start with the [database setup and verification guide](apps/api/PHASE3.md).
 ## Phase 4 — Authentication and authorization
 
 Use the [login walkthrough](apps/api/README.md) and [permission guide](apps/api/PHASE4.md) for the API.
+
+## Phase 5 — Python activity processing
+
+See the [processing guide](apps/analytics/README.md) for installation, authenticated exports, resumable reports, feature generation and benchmark results.
