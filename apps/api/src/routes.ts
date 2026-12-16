@@ -1,3 +1,4 @@
+import { insights } from "./insights.js";
 import { exportActivity } from "./export.js";
 import { authentication, permission, limiter } from "./auth.js";
 import { search } from "./search.js";
@@ -102,6 +103,17 @@ export function app(repo: Repository, key: Uint8Array, provider?: Provider) {
     if (kind !== "organizations") route.delete(handle);
   }
   router.get("/activity", bind(collection("activity")));
+  router.post(
+    "/analytics",
+    limiter(20),
+    permission("analytics"),
+    bind(insights(false)),
+  );
+  router.post(
+    "/ai/recommendations",
+    permission("summary"),
+    bind(insights(true)),
+  );
   router.post(
     "/ai/project-summary",
     permission("summary"),

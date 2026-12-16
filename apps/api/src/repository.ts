@@ -1,5 +1,5 @@
 import type { Database, Query } from "./database.js";
-import type { Kind } from "./validation.js";
+import { Fault, type Kind } from "./validation.js";
 import { indexTask } from "./search.js";
 export type Row = { id: string; version: number; [key: string]: unknown };
 type Table = Kind | "activity" | "ai_requests";
@@ -83,7 +83,25 @@ export class Repository {
       )
     ).rows[0];
   }
-  async save(t: string, k: Kind, row: Row, requestId: string, remove = false) {
+  async assertMember(tenant: string, user: string) {
+    if (
+      !(
+        await this.q.query(
+          "SELECT 1 FROM memberships WHERE tenant=$1 AND user_id=$2 AND revoked_at IS NULL AND role <> 'auditor' FOR SHARE",
+          [tenant, user],
+        )
+      ).rows.length
+    )
+      throw new Fault(400, "Invalid assignee");
+  }
+  async save(
+    t: string,
+    k: Kind,
+    row: Row,
+    requestId: string,
+    remove = false,
+    previousDone?: unknown,
+  ) {
     if (remove)
       await this.q.query("DELETE FROM " + k + " WHERE tenant=$1 AND id=$2", [
         t,
@@ -118,6 +136,8 @@ export class Repository {
       await this.q.query("RELEASE SAVEPOINT indexing");
     }
     await this.log(t, "activity", {
+      completed:
+        k === "tasks" && !remove && previousDone !== row.done ? row.done : null,
       actor: this.user,
       requestId,
       kind: k,

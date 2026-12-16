@@ -178,6 +178,13 @@ export function authentication(db: Database, key: Uint8Array) {
 export function permission(resource: string): RequestHandler {
   return (req, res, next) => {
     const role = res.locals.role;
+    if (
+      role === "member" &&
+      resource === "tasks" &&
+      req.body &&
+      Object.hasOwn(req.body, "assigneeId")
+    )
+      throw new Fault(403, "Insufficient permissions");
     const read = ["GET", "HEAD"].includes(req.method);
     if (
       role === "owner" ||

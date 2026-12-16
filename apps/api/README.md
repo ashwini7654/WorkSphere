@@ -48,3 +48,5 @@ Routes bind middleware and controllers to a tenant-scoped service. Zod checks in
 Set AI_BASE_URL (OpenAI-compatible base including /v1), AI_MODEL and optionally AI_KEY on the server before starting. Only use an approved provider with synthetic data. POST /api/v1/ai/project-summary with a projectId sends the latest 20 authorized task titles and completion flags to the provider. The response includes a generated summary, source IDs and prompt version status-v2. Verify generated claims against the tasks. The prompt and provider adapter live in src/ai.ts.
 
 The output budget is 200 tokens. Requests time out after five seconds per attempt with at most three attempts and 100/200 ms retry delays. Invalid output or provider failure returns 502. Missing configuration returns 503 without disabling CRUD. The ai_requests records store request ID, timestamp, model, prompt version, duration, attempts and outcome. No prompt text or answers are logged.
+
+See [Phase 6](../analytics/PHASE6.md) for project analytics, assignment and recommendations.

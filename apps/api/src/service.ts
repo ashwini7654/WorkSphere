@@ -99,7 +99,16 @@ export class Service {
           throw new Fault(400, "Milestone belongs to another project");
       }
     }
-    await this.repo.save(this.tenant, kind, row, this.requestId, remove);
+    if (row.assigneeId && row.assigneeId !== old?.assigneeId)
+      await this.repo.assertMember(this.tenant, String(row.assigneeId));
+    await this.repo.save(
+      this.tenant,
+      kind,
+      row,
+      this.requestId,
+      remove,
+      old?.done,
+    );
     return row;
   }
 }

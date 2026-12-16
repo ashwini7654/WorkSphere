@@ -25,6 +25,7 @@ export const schemas = {
     title: name,
     projectId: id,
     milestoneId: id.optional(),
+    assigneeId: id.nullable().optional(),
     done: z.boolean().default(false),
   }),
   comments: z.strictObject({

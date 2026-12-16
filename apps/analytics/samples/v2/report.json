@@ -1,0 +1,18 @@
+{
+  "project": "00000000-0000-4000-8000-000000000002",
+  "as_of": "2026-12-16",
+  "health": "at_risk",
+  "total": 3,
+  "completed": 1,
+  "overdue": 1,
+  "completion_pct": 33.33,
+  "open_workload": {
+    "00000000-0000-4000-8000-000000000009": 1,
+    "unassigned": 1
+  },
+  "mean_cycle_hours": 60,
+  "cycle_samples": 1,
+  "on_time": 1,
+  "late": 0,
+  "unknown_completion_dates": 0
+}

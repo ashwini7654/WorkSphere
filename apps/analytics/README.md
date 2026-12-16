@@ -55,3 +55,5 @@ API to installed CLI smoke     1 event, 1 task, 1 chunk, 0 rejected
 ```
 
 The smoke check used an isolated PGlite database, real API registration and login, project and task creation, the streamed export and the installed Python command. The PostgreSQL suite separately verifies authorization, tenant isolation and suppression of revoked titles.
+
+See [Phase 6](PHASE6.md) for the FastAPI services.

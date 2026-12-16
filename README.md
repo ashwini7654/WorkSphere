@@ -43,3 +43,7 @@ Use the [login walkthrough](apps/api/README.md) and [permission guide](apps/api/
 ## Phase 5 — Python activity processing
 
 See the [processing guide](apps/analytics/README.md) for installation, authenticated exports, resumable reports, feature generation and benchmark results.
+
+## Phase 6 — FastAPI analytics and recommendations
+
+See the [service guide](apps/analytics/PHASE6.md) for deployment, authenticated requests, metric definitions and test results.

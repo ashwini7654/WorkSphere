@@ -418,3 +418,64 @@ it("exports tenant activity with only approved task content", async () => {
   ]);
   expect((await read()).title).toBeNull();
 });
+it("scopes analytics and validates task assignment", async () => {
+  const { call, register, task, projectId, user } = await setup();
+  const other = await register();
+  await call(
+    "post",
+    "analytics",
+    { projectId },
+    other.tokens.accessToken,
+  ).expect(404);
+  await call(
+    "post",
+    "ai/recommendations",
+    { projectId, text: "Review" },
+    other.tokens.accessToken,
+  ).expect(404);
+  await call("patch", "tasks/" + task.id, {
+    version: 1,
+    assigneeId: other.user,
+  }).expect(400);
+  await call("patch", "tasks/" + task.id, {
+    version: 1,
+    assigneeId: user,
+  }).expect(200);
+  await call("post", "analytics", { projectId, tenant: other.tenant }).expect(
+    400,
+  );
+});
+it.runIf(process.env.LIVE_ANALYTICS === "true")(
+  "measures delivery and retrieves only open authorized tasks through FastAPI",
+  async () => {
+    const { call, task, projectId, user } = await setup();
+    const measure = async () =>
+      (await call("post", "analytics", { projectId }).expect(200)).body.data;
+    const suggest = async () =>
+      (
+        await call("post", "ai/recommendations", {
+          projectId,
+          text: "Review",
+        }).expect(200)
+      ).body.data;
+    await call("patch", "tasks/" + task.id, {
+      version: 1,
+      assigneeId: user,
+    }).expect(200);
+    expect((await measure()).open_workload).toEqual({ [user]: 1 });
+    expect((await suggest()).source.task).toBe(task.id);
+    await call("patch", "tasks/" + task.id, { version: 2, done: true }).expect(
+      200,
+    );
+    expect(await measure()).toMatchObject({
+      health: "complete",
+      cycle_samples: 1,
+      completed: 1,
+    });
+    expect((await suggest()).source).toBeNull();
+    await call("patch", "tasks/" + task.id, { version: 3, done: false }).expect(
+      200,
+    );
+    expect((await measure()).cycle_samples).toBe(0);
+  },
+);

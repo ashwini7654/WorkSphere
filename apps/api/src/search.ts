@@ -59,18 +59,20 @@ export async function search(
   user: string,
   text: string,
   project: string,
+  openOnly = false,
 ) {
   return (
     await db.query(
       `SELECT c.task_id,c.ordinal,c.content,d.source_version,
- similarity.score
+ similarity.score, coalesce(milestone.due < (now() AT TIME ZONE 'UTC')::date,false) AS overdue
  FROM chunks c JOIN documents d USING(tenant,task_id)
  JOIN tasks s ON s.tenant=c.tenant AND s.id=c.task_id
+ LEFT JOIN milestones milestone ON milestone.tenant=s.tenant AND milestone.id=s."milestoneId"
 
  CROSS JOIN LATERAL (SELECT sum(a*b) AS score FROM unnest(c.embedding,$3::real[]) AS pair(a,b)) similarity
- ${policy} AND s."projectId"=$4 AND c.model=$5 AND similarity.score>0
+ ${policy} AND s."projectId"=$4 AND c.model=$5 AND similarity.score>0 AND (NOT $6::boolean OR NOT s.done)
  ORDER BY score DESC,c.task_id,c.ordinal LIMIT 10`,
-      [t, user, embed(text), project, model],
+      [t, user, embed(text), project, model, openOnly],
     )
   ).rows;
 }
