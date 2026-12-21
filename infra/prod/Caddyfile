@@ -1,0 +1,42 @@
+# Production reverse proxy for WorkSphere (automatic HTTPS via Caddy).
+# Replace worksphere.example.com with your real domain before deploying.
+# postgres, redis, and analytics stay strictly on internal Docker networks.
+
+{$WORKSPHERE_DOMAIN:worksphere.example.com} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# SSE stream: disable buffering so tenant events flush immediately.
+	handle /api/v1/events {
+		reverse_proxy api:4000 {
+			flush_interval -1
+		}
+	}
+
+	# Express API and probes.
+	@api path /api/* /health /ready
+	handle @api {
+		reverse_proxy api:4000
+	}
+
+	# Next.js frontend.
+	handle {
+		reverse_proxy web:3000
+	}
+
+	log {
+		output stdout
+		format json {
+			# Exclude sensitive auth/cookie headers from access logs.
+			delete request>headers>Authorization
+			delete request>headers>Cookie
+		}
+	}
+}

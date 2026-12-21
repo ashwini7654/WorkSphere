@@ -1,0 +1,36 @@
+name: Prompt, tool, or agent change
+description: Propose a versioned change to an AI prompt, MCP tool schema, or agent workflow
+title: "[AI Change]: "
+labels: ["ai-governance"]
+body:
+  - type: input
+    id: artifact
+    attributes:
+      label: Artifact ID and version bump
+      placeholder: "status-v2 -> status-v3"
+    validations:
+      required: true
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Change rationale
+      description: Why is this change needed, and what issue or eval gap does it address?
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Behavior, security, and cost impact
+      placeholder: |
+        - Security / prompt-injection impact:
+        - Token budget / timeout / retry impact:
+        - Rollback target:
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Representative before / after examples
+      description: Use synthetic task data only.
+    validations:
+      required: true

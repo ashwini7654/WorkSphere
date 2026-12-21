@@ -10,6 +10,7 @@
     "test": "npm test --workspaces",
     "lint": "npm run lint -w web",
     "typecheck": "npm run typecheck --workspaces",
-    "dev:api": "npm run dev -w api"
+    "dev:api": "npm run dev -w api",
+    "eval:prompts": "node ai/evals/run-eval.mjs"
   }
 }

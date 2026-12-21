@@ -1,0 +1,55 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment to roll back
+        required: true
+        type: choice
+        options: [staging, production]
+      image_tag:
+        description: Previously approved image tag (e.g. sha-abc1234)
+        required: true
+        type: string
+      disable_ai:
+        description: Disable AI endpoints during rollback containment
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Roll back ${{ inputs.environment }} to ${{ inputs.image_tag }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Validate tag format
+        run: |
+          if ! echo "${{ inputs.image_tag }}" | grep -Eq '^sha-[0-9a-f]{7,40}$'; then
+            echo "::error::Invalid image_tag format. Expected sha-<hex>."
+            exit 1
+          fi
+      - name: Trigger environment rollback
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          DISABLE_AI: ${{ inputs.disable_ai }}
+          STAGING_WEBHOOK: ${{ secrets.STAGING_DEPLOY_WEBHOOK }}
+          PROD_WEBHOOK: ${{ secrets.PRODUCTION_DEPLOY_WEBHOOK }}
+        run: |
+          if [ "$TARGET_ENV" = "production" ]; then
+            WEBHOOK="$PROD_WEBHOOK"
+          else
+            WEBHOOK="$STAGING_WEBHOOK"
+          fi
+          if [ -z "$WEBHOOK" ]; then
+            echo "Deploy webhook not configured for $TARGET_ENV; record rollback intent only (tag=$IMAGE_TAG, disable_ai=$DISABLE_AI)."
+            exit 0
+          fi
+          curl -fsSL -X POST "$WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d "{\"action\":\"rollback\",\"environment\":\"$TARGET_ENV\",\"tag\":\"$IMAGE_TAG\",\"disable_ai\":$DISABLE_AI}"

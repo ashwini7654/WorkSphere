@@ -59,3 +59,27 @@ See the [integration guide](apps/api/PHASE8.md) for invitation delivery, signed 
 ## Phase 9 — Docker and environments
 
 Use the [Compose guide](infra/PHASE9.md) to start all six services, run the AI smoke test and switch environments.
+
+## Phase 10 — Git and engineering collaboration
+
+See [PHASE10.md](docs/PHASE10.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for branch workflow, PR/issue templates, code owners, versioned AI artifacts (`ai/registry.json`), `npm run eval:prompts`, and the rollback procedure.
+
+## Phase 11 — CI/CD pipeline
+
+See [PHASE11.md](docs/PHASE11.md) for the GitHub Actions CI, AI quality gate, GHCR release, approval-gated production deploy, rollback, and optional live-AI smoke workflows.
+
+## Phase 12 — Testing strategy and AI evaluation
+
+See [PHASE12.md](docs/PHASE12.md) for the test pyramid, Playwright E2E suite (`e2e/workspace.spec.ts`), expanded AI eval harness (`npm run eval:prompts`), and [human review rubric](ai/evals/human-rubric.md).
+
+## Phase 13 — API, AI, and tool documentation
+
+See [PHASE13.md](docs/PHASE13.md) for the Express OpenAPI 3.1 spec (`docs/openapi.yaml`), MCP tool JSON schemas, Postman collection, limitations, and sequence diagram.
+
+## Phase 14 — Production deployment and AI observability
+
+See [PHASE14.md](docs/PHASE14.md) and `infra/prod/` for the HTTPS reverse proxy (`Caddyfile`), PostgreSQL backup/restore verification scripts, and AI observability alert thresholds.
+
+## Phase 15 — Architecture and incident response
+
+See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for system, ER, and concurrency data-flow diagrams, and [PHASE15.md](docs/PHASE15.md) for incident drills and the AI incident report.

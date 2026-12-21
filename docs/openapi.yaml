@@ -1,0 +1,630 @@
+openapi: 3.1.0
+info:
+  title: WorkSphere Core & AI API
+  version: 1.0.0
+  description: |
+    Multi-tenant Project Management & Workflow Automation API.
+    All responses include `X-Request-ID`. Errors return `{ error, requestId }`.
+    Auth routes (`register`, `login`, `refresh`) share 12 requests/min per IP.
+    `/api/v1/ai/*` and `/api/v1/analytics` are limited to 20 requests/min per user (process-local).
+    The FastAPI analytics service exposes its own contract at `http://127.0.0.1:8100/openapi.json`.
+servers:
+  - url: http://127.0.0.1:4000
+    description: Local Express API
+  - url: http://127.0.0.1:4100
+    description: Local Docker Compose API
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+  - name: Auth
+  - name: Workspaces
+  - name: Analytics & Exports
+  - name: AI & MCP
+  - name: Realtime & Jobs
+  - name: Integrations
+paths:
+  /health:
+    get:
+      tags: [Health]
+      security: []
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Process is alive
+          content:
+            application/json:
+              example: { status: ok }
+  /ready:
+    get:
+      tags: [Health]
+      security: []
+      summary: Readiness probe (verifies PostgreSQL connectivity)
+      responses:
+        "200":
+          description: Database connection healthy
+          content:
+            application/json:
+              example: { status: ready }
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Register a new user and create a synthetic organization (owner role)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, name]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 12, maxLength: 128 }
+                name: { type: string, minLength: 1 }
+      responses:
+        "201":
+          description: Account and tenant created
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Issue short-lived HS256 access token (10m) and rotating refresh token (7d max)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, tenant]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 12, maxLength: 128 }
+                tenant: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Session tokens issued
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Rotate refresh token and access token together (replay revokes session)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        "200": { description: Rotated session tokens }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current session
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Return current user, tenant UUID, and DB-backed role
+      responses:
+        "200":
+          description: Current identity
+          content:
+            application/json:
+              example:
+                data:
+                  user: 00000000-0000-4000-8000-000000000001
+                  tenant: 00000000-0000-4000-8000-000000000002
+                  role: owner
+  /api/v1/memberships:
+    post:
+      tags: [Workspaces]
+      summary: Enroll an existing user in the current organization (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userId, role]
+              properties:
+                userId: { type: string, format: uuid }
+                role: { type: string, enum: [manager, member, auditor] }
+      responses:
+        "201": { description: Membership created }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/memberships/{userId}:
+    delete:
+      tags: [Workspaces]
+      summary: Revoke a non-owner membership and all its sessions (owner only)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Membership revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/projects:
+    get:
+      tags: [Workspaces]
+      summary: List projects (paginated, newest first)
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200": { description: Project list wrapped in data }
+    post:
+      tags: [Workspaces]
+      summary: Create project (owner/manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+                teamId: { type: string, format: uuid }
+      responses:
+        "201": { description: Created project }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/tasks:
+    get:
+      tags: [Workspaces]
+      summary: List tasks (filterable by projectId, paginated)
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: projectId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Task list wrapped in data }
+    post:
+      tags: [Workspaces]
+      summary: Create task (owner/manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, projectId]
+              properties:
+                title: { type: string, minLength: 1 }
+                projectId: { type: string, format: uuid }
+                milestoneId: { type: string, format: uuid }
+                assigneeId: { type: [string, "null"], format: uuid }
+                done: { type: boolean }
+      responses:
+        "201": { description: Created task with version=1 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/tasks/{id}:
+    patch:
+      tags: [Workspaces]
+      summary: Update task with optimistic locking (requires current numeric version)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                title: { type: string }
+                done: { type: boolean }
+                assigneeId: { type: [string, "null"], format: uuid }
+      responses:
+        "200": { description: Updated task with incremented version }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [Workspaces]
+      summary: Delete task (requires current numeric version in JSON body)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: Deleted task }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/activity:
+    get:
+      tags: [Workspaces]
+      summary: Read-only tenant activity history (newest first)
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200": { description: Activity entries }
+  /api/v1/exports/activity:
+    get:
+      tags: [Analytics & Exports]
+      summary: Stream authorized task-activity snapshot as NDJSON (owner/manager)
+      responses:
+        "200":
+          description: NDJSON stream
+          content:
+            application/x-ndjson: {}
+  /api/v1/analytics:
+    post:
+      tags: [Analytics & Exports]
+      summary: Compute project health, workload, cycle time, and delivery metrics via FastAPI (owner/manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId]
+              properties:
+                projectId: { type: string, format: uuid }
+      responses:
+        "200": { description: Analytics report }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /api/v1/ai/search:
+    post:
+      tags: [AI & MCP]
+      summary: Scoped similarity retrieval over authorized task title chunks (token-hash-v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId, text]
+              properties:
+                projectId: { type: string, format: uuid }
+                text: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        "200": { description: Up to 10 authorized chunk matches }
+        "503": { $ref: "#/components/responses/Disabled" }
+  /api/v1/ai/project-summary:
+    post:
+      tags: [AI & MCP]
+      summary: Generate redacted project summary (prompt status-v2) with optional human-approved completion proposal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId]
+              properties:
+                projectId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Summary, source task IDs, promptVersion, and optional proposal
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "502": { description: Provider error or invalid structured output }
+        "503": { $ref: "#/components/responses/Disabled" }
+  /api/v1/ai/approve:
+    post:
+      tags: [AI & MCP]
+      summary: Explicitly approve a completion proposal (owner/manager requester only, within 15 min)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [proposalId, confirm]
+              properties:
+                proposalId: { type: string, format: uuid }
+                confirm: { type: boolean, const: true }
+      responses:
+        "200": { description: Task updated and audit event recorded }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/ai/recommendations:
+    post:
+      tags: [AI & MCP]
+      summary: Recommend an open task for review using anonymized overdue/relevance ranking (owner/manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId, text]
+              properties:
+                projectId: { type: string, format: uuid }
+                text: { type: string, minLength: 1 }
+      responses:
+        "200": { description: Recommendation with evidence ID, score, suggestion, and mode }
+        "503": { $ref: "#/components/responses/Disabled" }
+  /api/v1/ai/followups:
+    post:
+      tags: [AI & MCP]
+      summary: Create an idempotent follow-up agent draft (keyed by requestId per tenant + actor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [projectId, text, requestId]
+              properties:
+                projectId: { type: string, format: uuid }
+                text: { type: string, minLength: 1, maxLength: 128 }
+                requestId: { type: string, format: uuid }
+      responses:
+        "200": { description: Draft run ID and state (planned) }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/ai/followups/{id}:
+    get:
+      tags: [AI & MCP]
+      summary: Inspect follow-up run state and delivery status
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Run state }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [AI & MCP]
+      summary: Advance follow-up workflow (plan, approve, or cancel)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [plan, approve, cancel] }
+      responses:
+        "200": { description: Updated workflow state }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/ai/mcp:
+    post:
+      tags: [AI & MCP]
+      summary: Stateless JSON-RPC 2.0 MCP adapter (initialize, ping, tools/list, tools/call)
+      description: See `docs/mcp-tools.schema.json` for machine-readable tool schemas and scopes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { type: string, const: "2.0" }
+                id: { type: [string, integer] }
+                method: { type: string, enum: [initialize, notifications/initialized, ping, tools/list, tools/call] }
+                params: { type: object }
+      responses:
+        "200": { description: JSON-RPC response }
+        "202": { description: Notification acknowledged }
+        "503": { $ref: "#/components/responses/Disabled" }
+  /api/v1/events:
+    get:
+      tags: [Realtime & Jobs]
+      summary: Authenticated Server-Sent Events stream for tenant changes
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: SSE stream
+          content:
+            text/event-stream: {}
+  /api/v1/notifications:
+    get:
+      tags: [Realtime & Jobs]
+      summary: List latest 100 inbox notifications
+      responses:
+        "200": { description: Notifications }
+  /api/v1/project-counts:
+    get:
+      tags: [Realtime & Jobs]
+      summary: List latest 100 recomputed project counts
+      responses:
+        "200": { description: Project counts }
+  /api/v1/jobs/dead:
+    get:
+      tags: [Realtime & Jobs]
+      summary: Inspect dead-letter jobs (owner/manager)
+      responses:
+        "200": { description: Dead-letter jobs }
+  /api/v1/jobs/{id}/retry:
+    post:
+      tags: [Realtime & Jobs]
+      summary: Retry a dead-letter job by advancing its generation (owner/manager)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Job requeued }
+  /api/v1/invitations/{id}/email:
+    get:
+      tags: [Integrations]
+      summary: Check latest invitation email delivery status (owner only)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { description: Delivery status }
+    post:
+      tags: [Integrations]
+      summary: Send invitation via Gmail SMTP with duplicate-send guard (owner only)
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, confirm]
+              properties:
+                version: { type: integer, minimum: 1 }
+                confirm: { type: boolean, const: true }
+      responses:
+        "200": { description: Delivery accepted or already sent }
+        "503": { $ref: "#/components/responses/Disabled" }
+  /api/v1/tasks/{taskId}/attachments/{attachmentId}:
+    put:
+      tags: [Integrations]
+      summary: Upload private S3 attachment (max 1 MiB, SHA-256 verified, idempotent by attachmentId)
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200": { description: Attachment stored }
+        "503": { $ref: "#/components/responses/Disabled" }
+    get:
+      tags: [Integrations]
+      summary: Download verified private attachment
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Binary attachment
+          content:
+            application/octet-stream: {}
+    delete:
+      tags: [Integrations]
+      summary: Delete private attachment or cancel pending upload (owner/manager)
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204": { description: Attachment deleted }
+  /api/v1/webhooks/resend:
+    post:
+      tags: [Integrations]
+      security: []
+      summary: Legacy Resend webhook receiver verified with Svix signatures (64 KiB raw body)
+      parameters:
+        - name: svix-id
+          in: header
+          required: true
+          schema: { type: string }
+        - name: svix-timestamp
+          in: header
+          required: true
+          schema: { type: string }
+        - name: svix-signature
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Receipt processed or ignored duplicate }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/Disabled" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Offset:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          example: { error: "Invalid input", requestId: "req-123" }
+    Unauthorized:
+      description: Missing, invalid, or revoked credentials
+      content:
+        application/json:
+          example: { error: "Unauthorized", requestId: "req-123" }
+    Forbidden:
+      description: Insufficient role permissions
+      content:
+        application/json:
+          example: { error: "Insufficient permissions", requestId: "req-123" }
+    NotFound:
+      description: Resource unknown or outside authenticated tenant
+      content:
+        application/json:
+          example: { error: "Not found", requestId: "req-123" }
+    Conflict:
+      description: Stale version, duplicate key, or invalid state transition
+      content:
+        application/json:
+          example: { error: "Conflict", requestId: "req-123" }
+    RateLimited:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          example: { error: "Too many requests", requestId: "req-123" }
+    Disabled:
+      description: Feature or provider disabled / unconfigured
+      content:
+        application/json:
+          example: { error: "AI disabled", requestId: "req-123" }

@@ -121,6 +121,7 @@ services:
     build: {context: ., target: web}
     environment:
       WORKSPHERE_DEMO: ${WORKSPHERE_DEMO:-false}
+      WORKSPHERE_API_URL: http://api:4000
       DISABLE_ASSISTANT: ${DISABLE_AI:-false}
     ports: ["127.0.0.1:${WEB_PORT:-3100}:3000"]
     networks: [gateway]

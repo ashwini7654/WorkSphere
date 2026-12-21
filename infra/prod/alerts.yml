@@ -1,0 +1,48 @@
+# Reference Prometheus alert thresholds for WorkSphere API, jobs, and AI dependencies.
+# Metrics are metadata-only (no prompt text, task titles, or secrets).
+groups:
+  - name: worksphere-core
+    rules:
+      - alert: ApiHighErrorRate
+        expr: sum(rate(http_requests_total{service="api",status=~"5.."}[5m])) / sum(rate(http_requests_total{service="api"}[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "WorkSphere API 5xx error rate exceeded 2% for 5 minutes."
+
+      - alert: DeadLetterQueueBacklog
+        expr: worksphere_jobs_dead_total > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Dead-letter queue has more than 5 failed jobs awaiting recovery."
+
+  - name: worksphere-ai-observability
+    rules:
+      - alert: AiSummaryLatencyHigh
+        expr: histogram_quantile(0.95, sum(rate(ai_request_duration_ms_bucket{endpoint="project-summary"}[10m])) by (le)) > 4500
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "AI summary p95 latency exceeded 4.5s (budget: 5s per attempt)."
+
+      - alert: AiProviderErrorRateHigh
+        expr: sum(rate(ai_requests_total{outcome="failed"}[10m])) / clamp_min(sum(rate(ai_requests_total[10m])), 1) > 0.15
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "AI request failure rate exceeded 15%; consider DISABLE_AI=true."
+
+      - alert: RankerFallbackSpike
+        expr: sum(rate(recommendations_total{mode="fallback"}[15m])) / clamp_min(sum(rate(recommendations_total[15m])), 1) > 0.25
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "FastAPI ranker fell back to local deterministic ranking >25% of the time."
+
+      - alert: AiTokenUsageBudgetSpike
+        expr: sum(increase(ai_tokens_total[1h])) > 100000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Hourly AI token usage exceeded configured 100k token budget."
