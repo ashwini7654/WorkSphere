@@ -1,0 +1,15 @@
+# Optional Compose override to connect api & worker to an external PostgreSQL
+# (e.g. AWS Lightsail RDS) using a separate "worksphere" database.
+# Usage:
+#   docker compose -f compose.yaml -f compose.external-db.yaml --env-file .env.local up -d --wait api worker
+
+services:
+  api:
+    environment:
+      DATABASE_URL: ${EXTERNAL_DATABASE_URL:?Set EXTERNAL_DATABASE_URL in .env.local}
+    networks: [gateway, data, services, model]
+
+  worker:
+    environment:
+      DATABASE_URL: ${EXTERNAL_DATABASE_URL:?Set EXTERNAL_DATABASE_URL in .env.local}
+    networks: [data, queue, model]
