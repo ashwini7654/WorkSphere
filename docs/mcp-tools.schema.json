@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WorkSphere MCP Tool Schemas",
+  "protocolVersion": "2025-06-18",
+  "endpoint": "POST /api/v1/ai/mcp",
+  "auth": "Bearer JWT (shares /api/v1/ai rate limit: 20 req/min/user)",
+  "errorCodes": {
+    "-32600": "Invalid JSON-RPC request or missing ID",
+    "-32601": "Method unavailable",
+    "-32602": "Unknown tool or invalid tool contract",
+    "HTTP 401": "Missing or invalid Bearer token",
+    "HTTP 403": "Insufficient permissions for write tool",
+    "HTTP 429": "Rate limit exceeded",
+    "HTTP 503": "DISABLE_AI=true or DISABLE_SEARCH=true"
+  },
+  "tools": [
+    {
+      "name": "search_open_tasks",
+      "description": "Search authorized open project tasks by text. Returns evidence IDs and relevance without title content.",
+      "annotations": {
+        "readOnlyHint": true
+      },
+      "meta": {
+        "scope": "tasks:read",
+        "allowedRoles": ["owner", "manager", "member", "auditor"],
+        "statementTimeoutMs": 2000
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projectId", "text"],
+        "properties": {
+          "projectId": { "type": "string", "format": "uuid" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 128 }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["matches"],
+        "properties": {
+          "matches": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": ["task_id", "source_version", "score", "overdue"],
+              "properties": {
+                "task_id": { "type": "string", "format": "uuid" },
+                "source_version": { "type": "integer", "minimum": 1 },
+                "score": { "type": "number", "exclusiveMinimum": 0, "maximum": 1.001 },
+                "overdue": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "draft_followup",
+      "description": "Create a cancellable draft on explicit request. Planning and human approval occur outside this tool. Reuse requestId on retry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true
+      },
+      "meta": {
+        "scope": "followups:draft",
+        "allowedRoles": ["owner", "manager"],
+        "statementTimeoutMs": 2000,
+        "idempotencyKey": "requestId (per tenant + actor)"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projectId", "text", "requestId", "intent"],
+        "properties": {
+          "projectId": { "type": "string", "format": "uuid" },
+          "text": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "requestId": { "type": "string", "format": "uuid" },
+          "intent": { "type": "string", "const": "draft" }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "state"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "state": {
+            "type": "string",
+            "enum": ["planned", "approval", "queued", "escalated", "cancelled", "failed"]
+          }
+        }
+      }
+    }
+  ]
+}

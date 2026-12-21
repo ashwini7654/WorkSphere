@@ -67,3 +67,11 @@ See [PHASE10.md](docs/PHASE10.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for bra
 ## Phase 11 — CI/CD pipeline
 
 See [PHASE11.md](docs/PHASE11.md) for the GitHub Actions CI, AI quality gate, GHCR release, approval-gated production deploy, rollback, and optional live-AI smoke workflows.
+
+## Phase 12 — Testing strategy and AI evaluation
+
+See [PHASE12.md](docs/PHASE12.md) for the test pyramid, Playwright E2E suite (`e2e/workspace.spec.ts`), expanded AI eval harness (`npm run eval:prompts`), and [human review rubric](ai/evals/human-rubric.md).
+
+## Phase 13 — API, AI, and tool documentation
+
+See [PHASE13.md](docs/PHASE13.md) for the Express OpenAPI 3.1 spec (`docs/openapi.yaml`), MCP tool JSON schemas, Postman collection, limitations, and sequence diagram.

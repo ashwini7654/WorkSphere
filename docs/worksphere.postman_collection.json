@@ -1,0 +1,148 @@
+{
+  "info": {
+    "name": "WorkSphere API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Core REST, analytics, AI summary/search/recommendations, MCP tools, and follow-up approval walkthrough for WorkSphere (synthetic data only)."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:4000/api/v1" },
+    { "key": "tenantId", "value": "" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "projectId", "value": "" },
+    { "key": "taskId", "value": "" },
+    { "key": "runId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Register Organization",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/register",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"owner@example.org\",\n  \"password\": \"synthetic-pass-1234\",\n  \"name\": \"Northstar\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Login",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"owner@example.org\",\n  \"password\": \"synthetic-pass-1234\",\n  \"tenant\": \"{{tenantId}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Create Project",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/projects",
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Website\"\n}" }
+      }
+    },
+    {
+      "name": "Create Task",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/tasks",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Review homepage copy\",\n  \"projectId\": \"{{projectId}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Project Analytics (FastAPI)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/analytics",
+        "body": { "mode": "raw", "raw": "{\n  \"projectId\": \"{{projectId}}\"\n}" }
+      }
+    },
+    {
+      "name": "AI Scoped Search",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/ai/search",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"text\": \"Review\"\n}"
+        }
+      }
+    },
+    {
+      "name": "AI Project Summary (status-v2)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/ai/project-summary",
+        "body": { "mode": "raw", "raw": "{\n  \"projectId\": \"{{projectId}}\"\n}" }
+      }
+    },
+    {
+      "name": "AI Recommendations (rank-v1)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/ai/recommendations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"text\": \"Review\"\n}"
+        }
+      }
+    },
+    {
+      "name": "MCP tools/list",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/ai/mcp",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/list\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Plan Follow-up",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/ai/followups/{{runId}}",
+        "body": { "mode": "raw", "raw": "{\n  \"action\": \"plan\"\n}" }
+      }
+    },
+    {
+      "name": "Approve Follow-up",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/ai/followups/{{runId}}",
+        "body": { "mode": "raw", "raw": "{\n  \"action\": \"approve\"\n}" }
+      }
+    },
+    {
+      "name": "Logout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/logout"
+      }
+    }
+  ]
+}

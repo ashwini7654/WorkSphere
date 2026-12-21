@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
+const startedAt = performance.now();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const registry = JSON.parse(
   fs.readFileSync(path.join(root, "ai/registry.json"), "utf8"),
@@ -14,23 +16,34 @@ const dataset = JSON.parse(
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 
 let passed = 0;
+const groupStats = {};
 const failures = [];
 
 function check(group, name, fn) {
+  groupStats[group] ??= { passed: 0, total: 0 };
+  groupStats[group].total++;
   try {
     fn();
     passed++;
+    groupStats[group].passed++;
   } catch (err) {
     failures.push(`[${group}] ${name}: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-// 1. Registry drift checks against actual source files
-check("registry", "every active prompt matches source file", () => {
+// 1. Registry drift & token budget checks against actual source files
+check("registry", "every active prompt matches source file and token budget", () => {
   const active = registry.prompts.filter((p) => p.status === "active");
   assert.ok(active.length >= 2, "Expected at least 2 active prompts");
   for (const prompt of active) {
     assert.ok(prompt.owner && prompt.version && prompt.changeRationale, `Missing metadata on ${prompt.id}`);
+    const maxBudget = dataset.tokenBudgets?.[prompt.id];
+    if (maxBudget !== undefined) {
+      assert.ok(
+        prompt.limits.maxTokens <= maxBudget,
+        `${prompt.id} maxTokens (${prompt.limits.maxTokens}) exceeds budget (${maxBudget})`,
+      );
+    }
     const src = read(prompt.sourceFile);
     assert.ok(
       src.includes(prompt.systemPrompt),
@@ -102,30 +115,81 @@ for (const tc of dataset.summaryOutputCases) {
   });
 }
 
-// 4. Local ranker checks matching apps/analytics/worksphere/recommend.py
-function rankLocal(candidates) {
-  if (!candidates.length) return { suggestion: "no_evidence", task: null };
-  const best = candidates.reduce((a, b) => {
+// 4. Local ranker & fallback checks matching apps/analytics/worksphere/recommend.py
+function rankWithFallback(candidates, modelIndex) {
+  if (!candidates.length) return { suggestion: "no_evidence", task: null, mode: "local" };
+  const localBest = candidates.reduce((a, b) => {
     if (Number(b.overdue) !== Number(a.overdue)) return b.overdue ? b : a;
     return b.score > a.score ? b : a;
   });
+  let selected = localBest;
+  let mode = "local";
+  if (modelIndex !== undefined) {
+    if (Number.isInteger(modelIndex) && modelIndex >= 0 && modelIndex < candidates.length) {
+      selected = candidates[modelIndex];
+      mode = "model";
+    } else {
+      mode = "fallback";
+    }
+  }
   return {
-    suggestion: best.overdue ? "review_overdue" : "review_match",
-    task: best.task,
+    suggestion: selected.overdue ? "review_overdue" : "review_match",
+    task: selected.task,
+    mode,
   };
 }
 
 for (const tc of dataset.rankingCases) {
   check("ranker", tc.name, () => {
-    const actual = rankLocal(tc.candidates);
-    assert.equal(actual.suggestion, tc.expectedSuggestion);
+    const actual = rankWithFallback(tc.candidates, tc.modelIndex);
+    if (tc.expectedSuggestion) assert.equal(actual.suggestion, tc.expectedSuggestion);
+    if (tc.expectedMode) assert.equal(actual.mode, tc.expectedMode);
     assert.equal(actual.task, tc.expectedTask);
   });
 }
 
-// 5. Summary report
+// 5. Agent state transition checks matching apps/api/src/followups.ts
+function stepFollowup({ state, action, expired, hasEvidence }) {
+  if (!["planned", "approval"].includes(state)) return { state };
+  if (action === "cancel") return { state: "cancelled" };
+  if (expired) return { state: "failed" };
+  if (action === "plan") {
+    if (state === "approval") return { state: "approval" };
+    return { state: hasEvidence ? "approval" : "escalated" };
+  }
+  if (state !== "approval") return { error: 409 };
+  return { state: hasEvidence ? "queued" : "failed" };
+}
+
+for (const tc of dataset.agentStateCases) {
+  check("agent-state", tc.name, () => {
+    const actual = stepFollowup(tc);
+    if (tc.expectedError) assert.equal(actual.error, tc.expectedError);
+    else assert.equal(actual.state, tc.expectedState);
+  });
+}
+
+// 6. Tool permission checks matching apps/api/src/tools.ts
+for (const tc of dataset.toolPermissionCases) {
+  check("tool-permissions", tc.name, () => {
+    const tool = registry.tools.find((t) => t.name === tc.tool);
+    assert.ok(tool, `Unknown tool ${tc.tool}`);
+    const allowed = tool.allowedRoles.includes(tc.role);
+    assert.equal(allowed, tc.expectedAllowed);
+  });
+}
+
 const total = passed + failures.length;
-console.log(`Prompt & AI Artifact Evaluation: ${passed}/${total} passed`);
+const durationMs = (performance.now() - startedAt).toFixed(1);
+const pct = (g) => {
+  const s = groupStats[g];
+  return s ? `${s.passed}/${s.total} (${Math.round((s.passed / s.total) * 100)}%)` : "n/a";
+};
+
+console.log(`Prompt & AI Artifact Evaluation: ${passed}/${total} passed in ${durationMs}ms`);
+console.log(
+  `  Metrics -> output-validity: ${pct("summary-output")} | redaction: ${pct("redaction")} | grounded-ranking: ${pct("ranker")} | agent-state: ${pct("agent-state")} | tool-perms: ${pct("tool-permissions")}`,
+);
 if (failures.length) {
   for (const line of failures) console.error("FAIL:", line);
   process.exit(1);
