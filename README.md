@@ -63,3 +63,7 @@ Use the [Compose guide](infra/PHASE9.md) to start all six services, run the AI s
 ## Phase 10 — Git and engineering collaboration
 
 See [PHASE10.md](docs/PHASE10.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for branch workflow, PR/issue templates, code owners, versioned AI artifacts (`ai/registry.json`), `npm run eval:prompts`, and the rollback procedure.
+
+## Phase 11 — CI/CD pipeline
+
+See [PHASE11.md](docs/PHASE11.md) for the GitHub Actions CI, AI quality gate, GHCR release, approval-gated production deploy, rollback, and optional live-AI smoke workflows.

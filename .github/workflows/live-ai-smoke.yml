@@ -1,0 +1,42 @@
+name: Live AI Smoke (Optional)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-ai-smoke:
+    name: Optional live-provider smoke check
+    runs-on: ubuntu-latest
+    environment: ai-smoke
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check live AI configuration
+        env:
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_KEY: ${{ secrets.AI_KEY }}
+        run: |
+          if [ -z "$AI_BASE_URL" ] || [ -z "$AI_MODEL" ]; then
+            echo "AI_BASE_URL or AI_MODEL not configured in ai-smoke environment; skipping live provider check."
+            exit 0
+          fi
+          echo "Live provider endpoint configured for model=$AI_MODEL (credentials kept masked)."
+          node -e "
+            const base = process.env.AI_BASE_URL.replace(/\/$/, '');
+            fetch(base + '/models', {
+              headers: process.env.AI_KEY ? { Authorization: 'Bearer ' + process.env.AI_KEY } : {},
+              signal: AbortSignal.timeout(10000)
+            }).then(r => {
+              console.log('Provider HTTP status:', r.status);
+              process.exit(r.ok ? 0 : 1);
+            }).catch(err => {
+              console.error('Provider unreachable:', err.message);
+              process.exit(1);
+            });
+          "
