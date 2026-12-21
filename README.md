@@ -75,3 +75,11 @@ See [PHASE12.md](docs/PHASE12.md) for the test pyramid, Playwright E2E suite (`e
 ## Phase 13 — API, AI, and tool documentation
 
 See [PHASE13.md](docs/PHASE13.md) for the Express OpenAPI 3.1 spec (`docs/openapi.yaml`), MCP tool JSON schemas, Postman collection, limitations, and sequence diagram.
+
+## Phase 14 — Production deployment and AI observability
+
+See [PHASE14.md](docs/PHASE14.md) and `infra/prod/` for the HTTPS reverse proxy (`Caddyfile`), PostgreSQL backup/restore verification scripts, and AI observability alert thresholds.
+
+## Phase 15 — Architecture and incident response
+
+See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for system, ER, and concurrency data-flow diagrams, and [PHASE15.md](docs/PHASE15.md) for incident drills and the AI incident report.
