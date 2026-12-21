@@ -59,3 +59,7 @@ See the [integration guide](apps/api/PHASE8.md) for invitation delivery, signed 
 ## Phase 9 — Docker and environments
 
 Use the [Compose guide](infra/PHASE9.md) to start all six services, run the AI smoke test and switch environments.
+
+## Phase 10 — Git and engineering collaboration
+
+See [PHASE10.md](docs/PHASE10.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for branch workflow, PR/issue templates, code owners, versioned AI artifacts (`ai/registry.json`), `npm run eval:prompts`, and the rollback procedure.

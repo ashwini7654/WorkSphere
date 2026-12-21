@@ -1,0 +1,27 @@
+name: Feature or assessment task
+description: Propose a feature, improvement, or assessment deliverable
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Objective
+      description: What problem does this solve, and which assessment does it support?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] Behavior enforced on the server
+        - [ ] Automated tests added (happy path, invalid input, auth, failure path)
+        - [ ] Documentation updated
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Design notes / trade-offs
+      description: Mention any schema, API contract, or AI safety implications.

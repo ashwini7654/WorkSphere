@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a defect, regression, or unexpected failure in WorkSphere
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear description of what went wrong and what you expected.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component
+      options:
+        - Web (apps/web)
+        - API (apps/api)
+        - Database / Migrations
+        - Analytics / FastAPI (apps/analytics)
+        - Worker / Redis / SSE
+        - Integrations (Mail / S3 / MCP)
+        - Docker / Infrastructure
+        - AI Prompts / Evaluations
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start ...
+        2. Send request ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs or test output (synthetic data only)
+      description: Do not paste secrets, tokens, or real personal data.
+      render: text

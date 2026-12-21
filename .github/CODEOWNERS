@@ -1,0 +1,24 @@
+# Default owner for repository files
+* @ashwini7654
+
+# Application layers
+/apps/web/ @ashwini7654
+/apps/api/ @ashwini7654
+/apps/api/migrations/ @ashwini7654
+/apps/analytics/ @ashwini7654
+
+# Infrastructure and environments
+/Dockerfile @ashwini7654
+/compose.yaml @ashwini7654
+/infra/ @ashwini7654
+
+# AI prompts, tools, agent workflows, and evaluations
+/ai/ @ashwini7654
+/apps/api/src/ai.ts @ashwini7654
+/apps/api/src/tools.ts @ashwini7654
+/apps/api/src/followups.ts @ashwini7654
+/apps/analytics/worksphere/recommend.py @ashwini7654
+
+# Collaboration and review governance
+/.github/ @ashwini7654
+/CONTRIBUTING.md @ashwini7654
