@@ -87,20 +87,55 @@ jobs:
             -d "{\"environment\":\"staging\",\"tag\":\"$IMAGE_TAG\"}"
 
   deploy-production:
-    name: Deploy to production (approval-gated)
+    name: Deploy to production (SSH -> WorkSphere-1)
     needs: [publish, deploy-staging]
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Trigger production deployment
+      - uses: actions/checkout@v4
+      - name: Deploy via SSH and verify readiness
         env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_WEBHOOK: ${{ secrets.PRODUCTION_DEPLOY_WEBHOOK }}
           IMAGE_TAG: ${{ needs.publish.outputs.image_tag }}
         run: |
-          if [ -z "$DEPLOY_WEBHOOK" ]; then
-            echo "PRODUCTION_DEPLOY_WEBHOOK not configured; skipping remote deploy for tag $IMAGE_TAG."
+          if [ -n "$DEPLOY_HOST" ] && [ -n "$DEPLOY_USER" ] && [ -n "$DEPLOY_SSH_KEY" ]; then
+            install -m 700 -d ~/.ssh
+            printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+            chmod 600 ~/.ssh/deploy_key
+            SSH_OPTS="-i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20"
+
+            tar czf - \
+              --exclude='.git' \
+              --exclude='node_modules' \
+              --exclude='apps/*/node_modules' \
+              --exclude='apps/web/.next' \
+              --exclude='apps/api/dist' \
+              --exclude='apps/analytics/.venv' \
+              --exclude='__pycache__' \
+              --exclude='.env*' \
+              --exclude='1st.docx' \
+              . | ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" 'tar xzf - -C /opt/worksphere'
+
+            ssh $SSH_OPTS "${DEPLOY_USER}@${DEPLOY_HOST}" 'bash -se' <<'EOF'
+              set -e
+              cd /opt/worksphere
+              docker compose -f compose.prod.yaml --env-file .env.production up -d --build --wait --wait-timeout 300
+              docker compose -f compose.prod.yaml --env-file .env.production ps
+          EOF
+
+            curl -fsSL --retry 5 --retry-delay 5 https://worksphere.gatego.in/ready
+            rm -f ~/.ssh/deploy_key
             exit 0
           fi
-          curl -fsSL -X POST "$DEPLOY_WEBHOOK" \
-            -H "Content-Type: application/json" \
-            -d "{\"environment\":\"production\",\"tag\":\"$IMAGE_TAG\"}"
+
+          if [ -n "$DEPLOY_WEBHOOK" ]; then
+            curl -fsSL -X POST "$DEPLOY_WEBHOOK" \
+              -H "Content-Type: application/json" \
+              -d "{\"environment\":\"production\",\"tag\":\"$IMAGE_TAG\"}"
+            exit 0
+          fi
+
+          echo "Neither SSH secrets (DEPLOY_HOST/DEPLOY_USER/DEPLOY_SSH_KEY) nor PRODUCTION_DEPLOY_WEBHOOK configured; skipping remote deploy for tag $IMAGE_TAG."

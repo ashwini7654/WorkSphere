@@ -1,0 +1,163 @@
+name: worksphere-prod
+
+x-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  start_period: 20s
+  retries: 5
+
+services:
+  caddy:
+    <<: *runtime
+    image: caddy:2-alpine
+    environment:
+      WORKSPHERE_DOMAIN: ${WORKSPHERE_DOMAIN:-worksphere.gatego.in}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/prod/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [gateway]
+    depends_on:
+      web: { condition: service_started }
+      api: { condition: service_healthy }
+
+  redis:
+    <<: *runtime
+    image: redis:7.4-bookworm
+    user: redis
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?required}
+    command:
+      [
+        "sh",
+        "-ec",
+        "umask 077; echo requirepass $$REDISCLI_AUTH > /tmp/private.conf; exec redis-server /tmp/private.conf --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction",
+      ]
+    volumes: [redisdata:/data]
+    networks: [queue]
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+
+  analytics:
+    <<: *runtime
+    build: { context: ., target: analytics }
+    environment:
+      ANALYTICS_SECRET: ${ANALYTICS_SECRET:?required}
+      DISABLE_AI: ${DISABLE_AI:-false}
+      RANKER_MODEL: ${RANKER_MODEL:-}
+      RANKER_URL: ${RANKER_URL:-}
+      RANKER_KEY: ${RANKER_KEY:-}
+    networks: [services, model]
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/ready',timeout=3)",
+        ]
+
+  api:
+    <<: *runtime
+    image: worksphere-prod-api:latest
+    build: { context: ., target: api }
+    environment:
+      DATABASE_URL: ${EXTERNAL_DATABASE_URL:?required}
+      API_BIND: 0.0.0.0
+      JWT_SECRET: ${JWT_SECRET:?required}
+      ANALYTICS_SECRET: ${ANALYTICS_SECRET:?required}
+      ANALYTICS_URL: http://analytics:8100
+      INTERNAL_ANALYTICS: "true"
+      DISABLE_AI: ${DISABLE_AI:-false}
+      DISABLE_SEARCH: ${DISABLE_SEARCH:-false}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_KEY: ${AI_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-token-hash-v1}
+      VECTOR_STORE: ${VECTOR_STORE:-postgres-array}
+      GMAIL_SMTP: ${GMAIL_SMTP:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    networks: [gateway, services, model]
+    depends_on:
+      analytics: { condition: service_started }
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/ready').then(r=>process.exit(r.ok?0:1))",
+        ]
+
+  worker:
+    <<: *runtime
+    image: worksphere-prod-api:latest
+    pull_policy: never
+    command: ["node", "dist/worker.js"]
+    environment:
+      DATABASE_URL: ${EXTERNAL_DATABASE_URL:?required}
+      DISABLE_AI: ${DISABLE_AI:-false}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?required}@redis:6379
+      WORKER_HEARTBEAT: /tmp/heartbeat
+    networks: [queue, model]
+    depends_on:
+      redis: { condition: service_healthy }
+      api: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const age=Date.now()-Number(require('fs').readFileSync('/tmp/heartbeat'));process.exit(age<30000?0:1)",
+        ]
+
+  web:
+    <<: *runtime
+    image: worksphere-prod-web:latest
+    build: { context: ., target: web }
+    environment:
+      WORKSPHERE_DEMO: "false"
+      WORKSPHERE_API_URL: http://api:4000
+      DISABLE_ASSISTANT: ${DISABLE_AI:-false}
+    networks: [gateway]
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1))",
+        ]
+
+networks:
+  gateway: {}
+  model: {}
+  queue: { internal: true }
+  services: { internal: true }
+
+volumes:
+  redisdata: {}
+  caddy_data: {}
+  caddy_config: {}
