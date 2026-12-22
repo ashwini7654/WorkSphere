@@ -33,10 +33,12 @@
 
 	log {
 		output stdout
-		format json {
-			# Exclude sensitive auth/cookie headers from access logs.
-			delete request>headers>Authorization
-			delete request>headers>Cookie
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+			}
 		}
 	}
 }
